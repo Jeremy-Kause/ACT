@@ -90,7 +90,14 @@ INTERVAL     = "4h"
 INITIAL_CAPITAL = 1000.0    # Modal awal per koin (USD)
 FEE_RATE        = 0.001     # 0.1% per sisi (Binance spot default)
 SLIPPAGE_RATE   = 0.0005    # 0.05% per sisi (market impact estimation)
-THRESHOLD       = 0.50      # Probabilitas minimum untuk BUY signal
+THRESHOLD       = 0.60      # Probabilitas minimum untuk BUY signal (dinaikkan dari 0.50 untuk prioritaskan precision)
+
+# --- Layer 1 Hard Filters (DISABLED by default) ---
+# Walk-forward validation menunjukkan model paling kuat di bearish+choppy.
+# Hard filter justru membuang sinyal terbaik. Dimatikan, tapi bisa
+# dinyalakan via CLI (--require-macro-filter / --max-chop 50).
+REQUIRE_MACRO_BULLISH = False   # OFF: model unggul di bearish (EV +0.68, 4/4 fold)
+MAX_CHOPPINESS        = 100.0   # OFF: model unggul di choppy (EV +0.45, 4/4 fold)
 
 # --- Exit Management (Layer 3) ---
 # Harus konsisten dengan labeling.py
@@ -216,6 +223,7 @@ def simulate_trading(
     df_raw:         pd.DataFrame, # Full OHLCV + ATR
     coin:           str,
     macro_flags:    np.ndarray = None,
+    choppiness_flags: np.ndarray = None,  # Layer 1: Choppiness Index per candle
     threshold:      float = THRESHOLD,
     initial_capital: float = INITIAL_CAPITAL,
     fee_rate:       float = FEE_RATE,
@@ -223,6 +231,8 @@ def simulate_trading(
     tp_mult:        float = TP_MULT,
     sl_mult:        float = SL_MULT,
     max_hold:       int   = MAX_HOLD,
+    require_macro_bullish: bool  = REQUIRE_MACRO_BULLISH,
+    max_choppiness:        float = MAX_CHOPPINESS,
 ) -> tuple[list[Trade], list[dict]]:
     """
     Mesin simulasi trading utama.
@@ -282,10 +292,24 @@ def simulate_trading(
     hold_countdown  = 0
     entry_raw_idx   = 0
 
-    for test_pos, raw_idx in enumerate(test_indices):
+    start_raw_idx = test_indices[0] if test_indices else 0
+    end_raw_idx = test_indices[-1] if test_indices else -1
+
+    # Untuk efisiensi mencari proba
+    raw_idx_to_test_pos = {idx: pos for pos, idx in enumerate(test_indices)}
+
+    for raw_idx in range(start_raw_idx, end_raw_idx + 1):
         current_time = raw_times[raw_idx]
-        proba = predictions[test_pos] if test_pos < len(predictions) else 0.0
-        is_bull = macro_flags[test_pos] if macro_flags is not None and test_pos < len(macro_flags) else 1
+        
+        if raw_idx in raw_idx_to_test_pos:
+            test_pos = raw_idx_to_test_pos[raw_idx]
+            proba = predictions[test_pos] if test_pos < len(predictions) else 0.0
+            is_bull = macro_flags[test_pos] if macro_flags is not None and test_pos < len(macro_flags) else 1
+            chop_val = choppiness_flags[test_pos] if choppiness_flags is not None and test_pos < len(choppiness_flags) else 0.0
+        else:
+            proba = 0.0
+            is_bull = 0
+            chop_val = 100.0  # Default tinggi → blokir entry di candle tanpa data
 
         if in_position:
             # === CEK EXIT CONDITIONS ===
@@ -305,7 +329,7 @@ def simulate_trading(
                 exit_triggered = True
             # Cek TP
             elif candle_high >= tp_price:
-                exit_price = tp_price * (1 - slippage_rate)
+                exit_price = tp_price  # TP is a limit order, typically 0 slippage
                 exit_reason = "tp"
                 exit_triggered = True
             # Cek timeout
@@ -341,8 +365,8 @@ def simulate_trading(
                     exit_fee=round(exit_fee, 4),
                     pnl_gross=round(pnl_gross, 4),
                     pnl_net=round(pnl_net, 4),
-                    return_pct=round(pnl_net / (entry_price * quantity) * 100, 4)
-                        if entry_price * quantity > 0 else 0.0,
+                    return_pct=round(pnl_net / (entry_price * quantity + entry_fee_paid) * 100, 4)
+                        if (entry_price * quantity + entry_fee_paid) > 0 else 0.0,
                     exit_reason=exit_reason,
                     hold_candles=hold_candles,
                     atr_at_entry=round(entry_atr, 6),
@@ -353,7 +377,10 @@ def simulate_trading(
 
         else:
             # === CEK ENTRY CONDITIONS ===
-            if proba >= threshold and is_bull == 1:
+            # Layer 1 Hard Filters: macro regime + choppiness
+            macro_ok = (not require_macro_bullish) or (is_bull == 1)
+            chop_ok  = chop_val <= max_choppiness
+            if proba >= threshold and macro_ok and chop_ok:
                 candle_close = raw_close[raw_idx]
                 candle_atr = raw_atr[raw_idx]
 
@@ -402,10 +429,9 @@ def simulate_trading(
 
         # Track equity
         if in_position:
-            # Mark-to-market: valuasi posisi berdasarkan harga saat ini
+            # Mark-to-market: valuasi posisi berdasarkan harga saat ini dikurangi antisipasi exit fee
             current_close = raw_close[raw_idx]
-            unrealized = (current_close - entry_price) * quantity
-            current_equity = capital_in_trade + (entry_price * quantity) + unrealized
+            current_equity = capital_in_trade + (current_close * quantity) * (1 - fee_rate)
             equity_curve.append({
                 "time": str(pd.Timestamp(current_time)),
                 "equity": round(current_equity, 2),
@@ -534,17 +560,15 @@ def calculate_metrics(
         max_dd = 0.0
 
     # --- Sharpe Ratio ---
-    # Annualized dari per-trade returns
-    trade_returns = [t.return_pct / 100 for t in trades]
-    if len(trade_returns) > 1:
-        avg_ret = np.mean(trade_returns)
-        std_ret = np.std(trade_returns, ddof=1)
-        # Estimasi trades per tahun: 4h candles = 2190/tahun,
-        # avg trades ≈ n_trades / test_candles * 2190
-        n_test_candles = len(equity_curve) if equity_curve else 1
-        trades_per_year = n_trades / n_test_candles * 2190
+    # Annualized dari periodic equity returns (per candle)
+    equities = [e["equity"] for e in equity_curve]
+    if len(equities) > 1:
+        periodic_returns = np.diff(equities) / equities[:-1]
+        avg_ret = np.mean(periodic_returns)
+        std_ret = np.std(periodic_returns, ddof=1)
         if std_ret > 0:
-            sharpe = avg_ret / std_ret * np.sqrt(trades_per_year)
+            # Estimasi 2190 candle per tahun untuk interval 4h
+            sharpe = avg_ret / std_ret * np.sqrt(2190)
         else:
             sharpe = 0.0
     else:
@@ -817,6 +841,8 @@ def run_backtest_single(
     initial_capital: float = INITIAL_CAPITAL,
     fee_rate:       float = FEE_RATE,
     slippage_rate:  float = SLIPPAGE_RATE,
+    require_macro_bullish: bool  = REQUIRE_MACRO_BULLISH,
+    max_choppiness:        float = MAX_CHOPPINESS,
 ) -> BacktestResult:
     """
     Jalankan backtest lengkap untuk satu koin.
@@ -829,6 +855,8 @@ def run_backtest_single(
     print(f"  Capital    : ${initial_capital:,.2f}")
     print(f"  Fee        : {fee_rate * 100:.2f}% per side")
     print(f"  Slippage   : {slippage_rate * 100:.3f}% per side")
+    print(f"  Hard Filter: macro_bullish={require_macro_bullish} | "
+          f"max_chop={max_choppiness}")
     print(f"  Exit Rules : TP={TP_MULT}×ATR | SL={SL_MULT}×ATR | "
           f"Timeout={MAX_HOLD} candle")
 
@@ -872,6 +900,7 @@ def run_backtest_single(
             test_indices.append(int(np.argmin(diffs)))
 
     macro_flags = X_test["is_macro_bullish"].values if "is_macro_bullish" in X_test.columns else None
+    choppiness_flags = X_test["choppiness"].values if "choppiness" in X_test.columns else None
 
     trades, equity_curve = simulate_trading(
         predictions=y_proba,
@@ -879,10 +908,13 @@ def run_backtest_single(
         df_raw=df_raw,
         coin=coin,
         macro_flags=macro_flags,
+        choppiness_flags=choppiness_flags,
         threshold=threshold,
         initial_capital=initial_capital,
         fee_rate=fee_rate,
         slippage_rate=slippage_rate,
+        require_macro_bullish=require_macro_bullish,
+        max_choppiness=max_choppiness,
     )
 
     print(f"     Trades executed: {len(trades)}")
@@ -1101,6 +1133,14 @@ Examples:
         "--sweep", action="store_true",
         help="Jalankan threshold sweep untuk menemukan threshold optimal.",
     )
+    parser.add_argument(
+        "--require-macro-filter", action="store_true",
+        help="Aktifkan hard filter macro bullish (blokir entry saat bearish). Default: OFF.",
+    )
+    parser.add_argument(
+        "--max-chop", type=float, default=MAX_CHOPPINESS,
+        help=f"Batas choppiness maksimum untuk entry (default: {MAX_CHOPPINESS}). Set 100 untuk disable.",
+    )
     args = parser.parse_args()
 
     # Convert percentage to ratio
@@ -1118,6 +1158,8 @@ Examples:
     print(f"  Threshold  : {args.threshold}")
     print(f"  Fee        : {fee * 100:.3f}% per side")
     print(f"  Slippage   : {slippage * 100:.3f}% per side")
+    print(f"  Hard Filter: macro_bullish={args.require_macro_filter} | "
+          f"max_chop={args.max_chop}")
     print(f"  Exit Rules : TP={TP_MULT}×ATR | SL={SL_MULT}×ATR | "
           f"Max={MAX_HOLD} candle")
     print("=" * 65)
@@ -1147,6 +1189,8 @@ Examples:
                     initial_capital=args.capital,
                     fee_rate=fee,
                     slippage_rate=slippage,
+                    require_macro_bullish=args.require_macro_filter,
+                    max_choppiness=args.max_chop,
                 )
                 all_results.append(result)
             except FileNotFoundError as e:

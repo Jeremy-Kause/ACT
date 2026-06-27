@@ -85,7 +85,7 @@ def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
         (low  - close.shift(1)).abs(),
     ], axis=1).max(axis=1)
 
-    atr = tr.ewm(alpha=1 / period, adjust=False).mean()
+    atr = tr.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     return atr
 
 
@@ -166,14 +166,8 @@ def apply_triple_barrier(
 
             if upper_hit and lower_hit:
                 # Candle melewati keduanya: SL (lower) diprioritaskan
-                # karena pada candle real, harga biasanya cek bawah dulu
-                # jika open candle di antara SL dan TP
-                # Heuristik: bandingkan open candle dengan entry
-                future_open = close_arr[i + j - 1]  # proxy: close sebelumnya
-                if future_open < entry_close:
-                    hit = "lower"
-                else:
-                    hit = "upper"
+                # Conservative assumption: worst-case scenario
+                hit = "lower"
                 exit_candle = j
                 break
             elif upper_hit:

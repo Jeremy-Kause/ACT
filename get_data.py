@@ -408,7 +408,7 @@ def download_all(days: int = 1095, skip_existing: bool = False):
     log.info("\n✅ Selesai!")
 
 
-def _save_combined_parquet():
+def _save_combined_parquet() -> None:
     """
     Gabungkan semua CSV menjadi satu file Parquet per-interval
     untuk akses cepat saat training.

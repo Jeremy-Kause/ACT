@@ -8,3 +8,5 @@ models/
 reports/
 data/
 CONTEXT.md
+/openspec
+/.agent

@@ -80,16 +80,13 @@ SELECTED_FEATURES = [
 
     # --- MARKET REGIME ---
     "choppiness",       # Choppiness Index (38=trending, 62=choppy)
-    "is_trending",      # Boolean: ADX > 25
+    # "is_trending" → DROPPED: SHAP=0.0007 (redundant with adx+choppiness)
 
     # --- STATISTICAL ---
     "zscore_20",        # Z-Score 20 periode — mean reversion signal
 
-    # --- MICROSTRUCTURE ---
-    "candle_body_ratio", # |Close-Open| / (High-Low) — conviction candle
-
-    # --- PATTERN / DIVERGENCE ---
-    "bullish_divergence",  # RSI Bullish Divergence (boolean)
+    # "candle_body_ratio" → DROPPED: SHAP=0.0004 (irrelevant for 4H swing)
+    # "bullish_divergence" → DROPPED: SHAP=0.0000 (zero contribution)
 ]
 
 # Kolom yang TIDAK dipakai sebagai fitur (alasan di komentar)
@@ -110,12 +107,16 @@ EXCLUDED_COLS = [
     "open_time", "close_time",
     # Pivot points (S/R absolut, tidak stationary)
     "pivot", "r1", "s1", "r2", "s2",
+    # SHAP-dropped features (v2 — kontribusi nol, menambah noise)
+    "is_trending",        # SHAP=0.0007 → redundant dengan adx+choppiness
+    "candle_body_ratio",  # SHAP=0.0004 → irrelevant untuk 4H swing
+    "bullish_divergence", # SHAP=0.0000 → nol kontribusi
     # Bearish divergence tidak relevan untuk BUY-only system
     "bearish_divergence",
 ]
 
 # Fitur boolean yang TIDAK perlu di-scale
-BINARY_FEATURES = ["is_trending", "bullish_divergence", "is_macro_bullish"]
+BINARY_FEATURES = ["is_macro_bullish"]
 
 
 # ============================================================================
