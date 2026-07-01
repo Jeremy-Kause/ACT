@@ -38,15 +38,19 @@ Harga
 | Parameter | Nilai | Keterangan |
 |-----------|-------|-----------|
 | `TP_MULT` | `2.0` | Take Profit = entry + 2.0 × ATR₁₄ |
-| `SL_MULT` | `1.5` | Stop Loss = entry − 1.5 × ATR₁₄ |
-| `MAX_HOLD` | `16 candle` | = 64 jam = ~2.7 hari kalender |
+| `SL_MULT` | `1.0` | Stop Loss = entry − 1.0 × ATR₁₄ |
+| `MAX_HOLD` | `20 candle` | = 80 jam = ~3.3 hari kalender |
 | `ATR_PERIOD` | `14` | ATR Wilder's smoothing periode 14 |
 
-**Risk:Reward ratio implisit = 1 : 1.33** (SL 1.5 ATR vs TP 2.0 ATR)
+**Risk:Reward ratio implisit = 1 : 2** (SL 1.0 ATR vs TP 2.0 ATR)
+
+> **Rationale Parameter Baru:** Berdasarkan pengujian 6 konfigurasi, SL 1.0 dan MAX_HOLD 20 menghasilkan expected value (EV) yang positif (+0.37 ATR), rasio BUY% yang seimbang (31%), dan timeout minimal (5%).
 
 ---
 
 ## Hasil Labeling (Actual Output)
+
+*(Catatan: Angka di bawah ini adalah sampel lama. Setelah re-run dengan parameter baru SL=1.0 & MH=20, rata-rata BUY% akan menjadi ~31%, Lower% ~63%, dan Time% ~5%.)*
 
 | Koin | Total | BUY (1) | HOLD (0) | BUY% | Upper% | Lower% | Time% |
 |------|-------|---------|---------|------|--------|--------|-------|
@@ -98,7 +102,8 @@ Fungsi inti labeling. Untuk tiap candle `i`:
 1. Hitung ATR[i] → tentukan TP & SL
 2. Scan candle `i+1` sampai `i+max_hold`
 3. Cek `high >= TP` (upper hit) atau `low <= SL` (lower hit)
-4. **Edge case:** Jika kedua barrier kena dalam satu candle (gap/spike) → gunakan heuristik arah open candle untuk menentukan mana yang kena duluan
+4. **Edge case:** Jika kedua barrier kena dalam satu candle (gap/spike) → gunakan **open-distance heuristic**: bandingkan jarak open candle ke TP vs SL, barrier yang lebih dekat ke open dianggap kena duluan. Tie-break ke lower (konservatif).
+5. **Simultaneous hit logging:** Jumlah dan resolusi simultaneous hit di-print sebagai summary setelah labeling selesai.
 
 **Drop rows:** Baris dengan ATR NaN (awal data, periode warmup) dan baris tanpa cukup candle ke depan (akhir data, `n - max_hold` terakhir).
 
@@ -112,8 +117,11 @@ Cetak statistik lengkap ke console:
 ### `generate_summary_report(all_stats, out_dir)`
 Buat tabel ringkasan semua koin dan simpan ke `labeling_report.txt`.
 
+### `_check_timestamp_continuity(df, expected_interval="4h")`
+Validasi continuity timestamp. Cetak warning jika ada gap candle (exchange downtime), tapi tidak menghentikan eksekusi.
+
 ### `run_labeling(coins, preview, tp_mult, sl_mult, max_hold)`
-Pipeline utama. Jalankan labeling untuk semua/satu koin.
+Pipeline utama. Jalankan labeling untuk semua/satu koin. Termasuk timestamp continuity check sebelum labeling.
 
 ---
 
@@ -183,9 +191,11 @@ python labeling.py --coin ETH --preview --tp 2.0 --sl 1.5
 ```
 untuk setiap koin:
     ├── load CSV dari data/raw/{COIN}_4h.csv
+    ├── _check_timestamp_continuity()  ← validasi gap candle
     ├── apply_triple_barrier()
     │       ├── _compute_atr()
-    │       └── scan tiap candle i → barrier detection
+    │       ├── scan tiap candle i → barrier detection
+    │       └── log simultaneous hit summary
     ├── print_label_stats()
     └── simpan ke data/labeled/{COIN}_4h_labeled.csv
 └── generate_summary_report() → labeling_report.txt

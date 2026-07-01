@@ -71,7 +71,7 @@ import pandas as pd
 # Import modul proyek
 from features import load_features, FEATURES_DIR
 from get_data import load_coin_data
-from indicators import calculate_atr
+from indicators import calculate_atr, calculate_swing_low
 from train_entry import load_entry_model
 
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -81,29 +81,42 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 # KONFIGURASI
 # ============================================================================
 
-COINS        = ["BTC", "BNB", "SOL", "XRP", "ETH"]
+COINS        = ["BTC", "BNB", "SOL", "XRP", "ETH", "ADA", "DOGE"]
 MODEL_DIR    = Path("models")
 REPORT_DIR   = Path("reports/backtest")
 INTERVAL     = "4h"
 
 # --- Trading Parameters ---
-INITIAL_CAPITAL = 1000.0    # Modal awal per koin (USD)
+INITIAL_CAPITAL = 10000.0   # Modal per koin (USD)
 FEE_RATE        = 0.001     # 0.1% per sisi (Binance spot default)
 SLIPPAGE_RATE   = 0.0005    # 0.05% per sisi (market impact estimation)
-THRESHOLD       = 0.60      # Probabilitas minimum untuk BUY signal (dinaikkan dari 0.50 untuk prioritaskan precision)
+THRESHOLD       = 0.55      # Probabilitas minimum untuk BUY signal
 
-# --- Layer 1 Hard Filters (DISABLED by default) ---
-# Walk-forward validation menunjukkan model paling kuat di bearish+choppy.
-# Hard filter justru membuang sinyal terbaik. Dimatikan, tapi bisa
-# dinyalakan via CLI (--require-macro-filter / --max-chop 50).
-REQUIRE_MACRO_BULLISH = False   # OFF: model unggul di bearish (EV +0.68, 4/4 fold)
-MAX_CHOPPINESS        = 100.0   # OFF: model unggul di choppy (EV +0.45, 4/4 fold)
+# --- Risk-Based Position Sizing (menggantikan CAPITAL_PER_TRADE) ---
+# DEPRECATED: CAPITAL_PER_TRADE = 1000.0 → Digantikan oleh RISK_PCT.
+# Alasan: Alokasi tetap $500-$1000/trade mengabaikan volatilitas koin.
+# Dengan risk-based sizing, setiap trade merisikokan persentase modal
+# yang konsisten, dan position size otomatis menyesuaikan volatilitas.
+RISK_PCT                = 0.01   # 1% risiko per trade (dari modal per koin)
+MAX_CAPITAL_EXPOSURE_PCT = 0.60  # Maks 60% modal terikat di posisi terbuka
 
-# --- Exit Management (Layer 3) ---
-# Harus konsisten dengan labeling.py
-TP_MULT   = 2.0     # Take Profit = entry + TP_MULT × ATR
-SL_MULT   = 1.5     # Stop Loss   = entry - SL_MULT × ATR
-MAX_HOLD  = 16      # Timeout = 16 candle (≈2.7 hari)
+# --- Adaptive Stop Loss ---
+# DEPRECATED: SL_MULT = 1.0 → Digantikan oleh formula adaptif.
+# Alasan: SL kaku 1.0×ATR terlalu sempit — 57.9% SL hits terjadi
+# dalam ≤3 candle. Formula baru menggunakan swing low sebagai anchor.
+SL_ATR_FLOOR   = 1.5    # Minimum SL distance = 1.5× ATR
+SL_ATR_CAP     = 3.0    # Maksimum SL distance = 3.0× ATR
+SL_BUFFER_PCT  = 0.001  # 0.1% buffer di bawah swing low
+SWING_LOOKBACK = 5      # Lookback candle untuk swing low
+
+# --- Layer 1 Hard Filters ---
+REQUIRE_MACRO_BULLISH = True   # Wajib ON: terbukti memotong DD dari -33.6% → -14.5%
+MAX_CHOPPINESS        = 100.0  # Nonaktif (100 = tidak memblokir)
+
+# --- Exit Parameters ---
+TP_MULT         = 2.0       # TP dinamis: Entry + (2.0 * ATR)
+MAX_HOLD        = 20        # Maksimum hold time (candle)
+MAX_CHOPPINESS  = 100.0     # Maksimum chop index (dinonaktifkan by default)
 
 
 # ============================================================================
@@ -151,17 +164,23 @@ class BacktestResult:
     max_drawdown_pct: float
     sharpe_ratio:     float
     avg_hold_candles: float
+    # Adaptive sizing metrics (replaces max_concurrent_trades)
+    avg_position_size:        float = 0.0   # Mean capital_used per trade
+    avg_sl_distance_atr:      float = 0.0   # Mean SL distance in ATR units
+    peak_active_capital_used: float = 0.0   # Max simultaneous $ exposure
+    capital_utilization_pct:  float = 0.0
+    signals_rejected_no_capital: int = 0
     # Breakdown per exit reason
-    n_tp:             int
-    n_sl:             int
-    n_timeout:        int
+    n_tp:             int = 0
+    n_sl:             int = 0
+    n_timeout:        int = 0
     # Benchmark
-    buyhold_return_pct: float
-    alpha_pct:          float   # Strategy return - Buy&Hold return
+    buyhold_return_pct: float = 0.0
+    alpha_pct:          float = 0.0   # Strategy return - Buy&Hold return
     # Period
-    start_date:       str
-    end_date:         str
-    total_candles:    int
+    start_date:       str = ""
+    end_date:         str = ""
+    total_candles:    int = 0
     # Trade list
     trades:           list = field(default_factory=list)
     # Equity curve
@@ -217,40 +236,96 @@ def load_backtest_data(
 # STEP 2 — SIMULASI TRADING
 # ============================================================================
 
+def calculate_sl_price(
+    entry_price: float,
+    atr: float,
+    swing_low: float,
+    sl_buffer_pct: float = SL_BUFFER_PCT,
+    sl_atr_floor: float = SL_ATR_FLOOR,
+    sl_atr_cap: float = SL_ATR_CAP,
+) -> tuple[float, float]:
+    """
+    Adaptive Stop Loss — menghitung sl_price dan sl_distance.
+
+    Formula:
+        sl_distance = min(max(sl_atr_floor×atr, entry - swing_low×(1-buffer)), sl_atr_cap×atr)
+        sl_price    = entry - sl_distance
+
+    Returns:
+        (sl_price, sl_distance)
+    """
+    floor_dist = sl_atr_floor * atr
+
+    if np.isnan(swing_low) or swing_low <= 0:
+        # NaN fallback: use ATR floor only
+        sl_distance = floor_dist
+    else:
+        swing_dist = entry_price - swing_low * (1 - sl_buffer_pct)
+        sl_distance = max(floor_dist, swing_dist)
+
+    # Hard cap at sl_atr_cap × ATR
+    cap_dist = sl_atr_cap * atr
+    sl_distance = min(sl_distance, cap_dist)
+
+    # Guard clause
+    if sl_distance <= 0:
+        warnings.warn(
+            f"Invalid sl_distance={sl_distance:.6f} for entry={entry_price:.2f}, "
+            f"atr={atr:.6f}, swing_low={swing_low}. Falling back to ATR floor."
+        )
+        sl_distance = floor_dist if floor_dist > 0 else atr * 1.5
+
+    sl_price = entry_price - sl_distance
+    return sl_price, sl_distance
+
+
 def simulate_trading(
     predictions:    np.ndarray,   # Probabilitas BUY per candle
     meta_test:      pd.DataFrame, # Timestamps test period
     df_raw:         pd.DataFrame, # Full OHLCV + ATR
     coin:           str,
     macro_flags:    np.ndarray = None,
-    choppiness_flags: np.ndarray = None,  # Layer 1: Choppiness Index per candle
+    choppiness_flags: np.ndarray = None,
     threshold:      float = THRESHOLD,
     initial_capital: float = INITIAL_CAPITAL,
     fee_rate:       float = FEE_RATE,
     slippage_rate:  float = SLIPPAGE_RATE,
     tp_mult:        float = TP_MULT,
-    sl_mult:        float = SL_MULT,
     max_hold:       int   = MAX_HOLD,
     require_macro_bullish: bool  = REQUIRE_MACRO_BULLISH,
     max_choppiness:        float = MAX_CHOPPINESS,
-) -> tuple[list[Trade], list[dict]]:
+    # --- Adaptive sizing (new) ---
+    risk_pct:              float = RISK_PCT,
+    max_capital_exposure_pct: float = MAX_CAPITAL_EXPOSURE_PCT,
+    sl_atr_floor:          float = SL_ATR_FLOOR,
+    sl_atr_cap:            float = SL_ATR_CAP,
+    sl_buffer_pct:         float = SL_BUFFER_PCT,
+    swing_lookback:        int   = SWING_LOOKBACK,
+    # --- DEPRECATED (backward compat) ---
+    capital_per_trade:     float = None,
+) -> tuple:
     """
-    Mesin simulasi trading utama.
+    Mesin simulasi trading utama dengan Adaptive SL & Risk-Based Position Sizing.
 
-    Logic:
-    - Iterasi setiap candle di test period
-    - Jika tidak ada posisi dan signal BUY → masuk
-    - Jika ada posisi → cek exit conditions
-    - Track equity setelah setiap candle
+    Perubahan vs versi lama:
+    - SL dihitung per-trade: max(1.5×ATR, swing_low_5c), cap 3×ATR
+    - Qty dihitung dari risk budget: qty = risk_dollar / sl_distance
+    - Capital exposure cap (60%) menggantikan max_concurrent_trades
 
     Returns:
-        (trades, equity_curve)
+        (trades, equity_curve, metrics)
     """
+    # Deprecation warning
+    if capital_per_trade is not None:
+        warnings.warn(
+            "capital_per_trade is DEPRECATED. Use risk_pct instead. "
+            "Position sizing is now calculated from risk budget and SL distance.",
+            DeprecationWarning, stacklevel=2
+        )
+
     # Map test timestamps ke indices di raw data
-    test_times = set(meta_test["open_time"].values)
     raw_times = df_raw["open_time"].values
 
-    # Cari index di raw data untuk setiap test timestamp
     test_indices = []
     time_to_raw_idx = {}
     for i, t in enumerate(raw_times):
@@ -260,47 +335,44 @@ def simulate_trading(
         if t in time_to_raw_idx:
             test_indices.append(time_to_raw_idx[t])
         else:
-            # Cari nearest match (toleransi timestamp)
             diffs = np.abs(raw_times.astype("int64") - np.int64(pd.Timestamp(t).value))
             test_indices.append(np.argmin(diffs))
 
     # Arrays untuk simulasi
-    raw_open   = df_raw["open"].values
     raw_high   = df_raw["high"].values
     raw_low    = df_raw["low"].values
     raw_close  = df_raw["close"].values
     raw_atr    = df_raw["atr_14"].values
     n_raw      = len(df_raw)
 
+    # Pre-compute swing low series (Task 3.3)
+    swing_low_series = calculate_swing_low(df_raw, lookback=swing_lookback).values
+
     # State
     capital = initial_capital
-    trades = []
+    active_trades = []
+    completed_trades = []
     equity_curve = []
     trade_id = 0
 
-    # Posisi terbuka
-    in_position     = False
-    entry_price     = 0.0
-    entry_time      = None
-    entry_fee_paid  = 0.0
-    entry_atr       = 0.0
-    entry_proba     = 0.0
-    tp_price        = 0.0
-    sl_price        = 0.0
-    quantity        = 0.0
-    capital_in_trade = 0.0
-    hold_countdown  = 0
-    entry_raw_idx   = 0
+    # Tracking (adaptive sizing metrics)
+    active_capital_used = 0.0        # Dollar tracker (replaces slot count)
+    peak_active_capital_used = 0.0   # Peak simultaneous exposure
+    signals_rejected_no_capital = 0
+    risk_dollar = initial_capital * risk_pct
+    all_capital_used = []            # For avg_position_size
+    all_sl_distance_atr = []         # For avg_sl_distance_atr
+    utilization_history = []
 
     start_raw_idx = test_indices[0] if test_indices else 0
     end_raw_idx = test_indices[-1] if test_indices else -1
 
-    # Untuk efisiensi mencari proba
     raw_idx_to_test_pos = {idx: pos for pos, idx in enumerate(test_indices)}
+    max_exposure = initial_capital * max_capital_exposure_pct
 
     for raw_idx in range(start_raw_idx, end_raw_idx + 1):
         current_time = raw_times[raw_idx]
-        
+
         if raw_idx in raw_idx_to_test_pos:
             test_pos = raw_idx_to_test_pos[raw_idx]
             proba = predictions[test_pos] if test_pos < len(predictions) else 0.0
@@ -309,11 +381,12 @@ def simulate_trading(
         else:
             proba = 0.0
             is_bull = 0
-            chop_val = 100.0  # Default tinggi → blokir entry di candle tanpa data
+            chop_val = 100.0
 
-        if in_position:
-            # === CEK EXIT CONDITIONS ===
-            hold_countdown -= 1
+        # === EXIT CONDITIONS (processed first — frees capital) ===
+        surviving_trades = []
+        for t in active_trades:
+            t["hold_countdown"] -= 1
             candle_high = raw_high[raw_idx]
             candle_low  = raw_low[raw_idx]
             candle_close = raw_close[raw_idx]
@@ -322,162 +395,178 @@ def simulate_trading(
             exit_price = 0.0
             exit_reason = ""
 
-            # Cek SL dulu (konservatif — worst case first)
-            if candle_low <= sl_price:
-                exit_price = sl_price * (1 - slippage_rate)
+            if candle_low <= t["sl_price"]:
+                exit_price = t["sl_price"] * (1 - slippage_rate)
                 exit_reason = "sl"
                 exit_triggered = True
-            # Cek TP
-            elif candle_high >= tp_price:
-                exit_price = tp_price  # TP is a limit order, typically 0 slippage
+            elif candle_high >= t["tp_price"]:
+                exit_price = t["tp_price"]
                 exit_reason = "tp"
                 exit_triggered = True
-            # Cek timeout
-            elif hold_countdown <= 0:
+            elif t["hold_countdown"] <= 0:
                 exit_price = candle_close * (1 - slippage_rate)
                 exit_reason = "timeout"
                 exit_triggered = True
 
             if exit_triggered:
-                # Hitung PnL
-                exit_fee = exit_price * quantity * fee_rate
-                gross_revenue = exit_price * quantity
-                pnl_gross = (exit_price - entry_price) * quantity
-                pnl_net = pnl_gross - entry_fee_paid - exit_fee
+                exit_fee = exit_price * t["quantity"] * fee_rate
+                gross_revenue = exit_price * t["quantity"]
+                pnl_gross = (exit_price - t["entry_price"]) * t["quantity"]
+                pnl_net = pnl_gross - t["entry_fee_paid"] - exit_fee
 
-                capital = capital_in_trade + gross_revenue - exit_fee
-                # Pastikan capital tidak negatif
+                capital += (gross_revenue - exit_fee)
                 capital = max(capital, 0.0)
 
-                hold_candles = max_hold - hold_countdown
+                # Release capital (Task 4.3)
+                active_capital_used -= t["capital_used"]
+                active_capital_used = max(active_capital_used, 0.0)
 
-                trade_id += 1
-                trade = Trade(
-                    trade_id=trade_id,
+                trade_obj = Trade(
+                    trade_id=t["trade_id"],
                     coin=coin,
-                    entry_time=str(pd.Timestamp(entry_time)),
+                    entry_time=str(pd.Timestamp(t["entry_time"])),
                     exit_time=str(pd.Timestamp(current_time)),
-                    entry_price=round(entry_price, 6),
+                    entry_price=round(t["entry_price"], 6),
                     exit_price=round(exit_price, 6),
-                    quantity=round(quantity, 8),
-                    capital_used=round(entry_price * quantity + entry_fee_paid, 2),
-                    entry_fee=round(entry_fee_paid, 4),
+                    quantity=round(t["quantity"], 8),
+                    capital_used=round(t["capital_used"], 2),
+                    entry_fee=round(t["entry_fee_paid"], 4),
                     exit_fee=round(exit_fee, 4),
                     pnl_gross=round(pnl_gross, 4),
                     pnl_net=round(pnl_net, 4),
-                    return_pct=round(pnl_net / (entry_price * quantity + entry_fee_paid) * 100, 4)
-                        if (entry_price * quantity + entry_fee_paid) > 0 else 0.0,
+                    return_pct=round(pnl_net / t["capital_used"] * 100, 4) if t["capital_used"] > 0 else 0.0,
                     exit_reason=exit_reason,
-                    hold_candles=hold_candles,
-                    atr_at_entry=round(entry_atr, 6),
-                    proba=round(entry_proba, 4),
+                    hold_candles=max_hold - t["hold_countdown"],
+                    atr_at_entry=round(t["entry_atr"], 6),
+                    proba=round(t["entry_proba"], 4),
                 )
-                trades.append(trade)
-                in_position = False
+                completed_trades.append(trade_obj)
+            else:
+                surviving_trades.append(t)
 
-        else:
-            # === CEK ENTRY CONDITIONS ===
-            # Layer 1 Hard Filters: macro regime + choppiness
-            macro_ok = (not require_macro_bullish) or (is_bull == 1)
-            chop_ok  = chop_val <= max_choppiness
-            if proba >= threshold and macro_ok and chop_ok:
-                candle_close = raw_close[raw_idx]
-                candle_atr = raw_atr[raw_idx]
+        active_trades = surviving_trades
 
-                # Skip jika ATR tidak valid
-                if np.isnan(candle_atr) or candle_atr <= 0:
-                    equity_curve.append({
-                        "time": str(pd.Timestamp(current_time)),
-                        "equity": round(capital, 2),
-                        "in_position": False,
-                    })
-                    continue
+        # === ENTRY CONDITIONS ===
+        macro_ok = (not require_macro_bullish) or (is_bull == 1)
+        chop_ok  = chop_val <= max_choppiness
+        if proba >= threshold and macro_ok and chop_ok:
+            candle_close = raw_close[raw_idx]
+            candle_atr = raw_atr[raw_idx]
 
-                # Pastikan ada cukup candle ke depan
-                remaining_raw = n_raw - raw_idx - 1
-                if remaining_raw < 1:
-                    equity_curve.append({
-                        "time": str(pd.Timestamp(current_time)),
-                        "equity": round(capital, 2),
-                        "in_position": False,
-                    })
-                    continue
-
-                # ENTER POSITION
+            if not (np.isnan(candle_atr) or candle_atr <= 0) and (n_raw - raw_idx - 1 >= 1):
                 entry_price = candle_close * (1 + slippage_rate)
-                entry_fee_paid = entry_price * (capital / entry_price) * fee_rate
-                # Jumlah koin yang bisa dibeli (setelah fee)
-                available = capital - entry_fee_paid
-                quantity = available / entry_price
-                entry_fee_paid = entry_price * quantity * fee_rate
-                # Recalculate dengan fee yang benar
-                quantity = (capital - entry_fee_paid) / entry_price
-                # Sederhanakan: capital dipakai seluruhnya
-                entry_fee_paid = capital * fee_rate
-                quantity = (capital - entry_fee_paid) / entry_price
 
-                capital_in_trade = 0.0  # Semua modal masuk ke posisi
+                # Adaptive SL (Task 3.4)
+                swing_low_val = swing_low_series[raw_idx]
+                sl_price, sl_distance = calculate_sl_price(
+                    entry_price, candle_atr, swing_low_val,
+                    sl_buffer_pct=sl_buffer_pct,
+                    sl_atr_floor=sl_atr_floor,
+                    sl_atr_cap=sl_atr_cap,
+                )
 
-                entry_time = current_time
-                entry_atr = candle_atr
-                entry_proba = proba
-                tp_price = entry_price + tp_mult * candle_atr
-                sl_price = entry_price - sl_mult * candle_atr
-                hold_countdown = max_hold
-                entry_raw_idx = raw_idx
-                in_position = True
+                # Guard: skip if sl_distance invalid
+                if sl_distance <= 0:
+                    continue
 
-        # Track equity
-        if in_position:
-            # Mark-to-market: valuasi posisi berdasarkan harga saat ini dikurangi antisipasi exit fee
-            current_close = raw_close[raw_idx]
-            current_equity = capital_in_trade + (current_close * quantity) * (1 - fee_rate)
-            equity_curve.append({
-                "time": str(pd.Timestamp(current_time)),
-                "equity": round(current_equity, 2),
-                "in_position": True,
-            })
-        else:
-            equity_curve.append({
-                "time": str(pd.Timestamp(current_time)),
-                "equity": round(capital, 2),
-                "in_position": False,
-            })
+                # Risk-based position sizing (Task 3.5, 3.6)
+                qty = risk_dollar / sl_distance
+                this_capital_used = qty * entry_price
+                entry_fee_paid = this_capital_used * fee_rate
+                qty = (this_capital_used - entry_fee_paid) / entry_price
 
-    # Force close jika masih ada posisi terbuka di akhir
-    if in_position:
+                # Capital exposure cap check (Task 4.2)
+                if active_capital_used + this_capital_used > max_exposure:
+                    signals_rejected_no_capital += 1
+                    continue
+
+                # Check sufficient free cash
+                if capital < this_capital_used:
+                    signals_rejected_no_capital += 1
+                    continue
+
+                capital -= this_capital_used
+                active_capital_used += this_capital_used
+                trade_id += 1
+
+                # Track metrics
+                all_capital_used.append(this_capital_used)
+                all_sl_distance_atr.append(sl_distance / candle_atr)
+
+                active_trades.append({
+                    "trade_id": trade_id,
+                    "entry_time": current_time,
+                    "entry_price": entry_price,
+                    "quantity": qty,
+                    "capital_used": this_capital_used,
+                    "entry_fee_paid": entry_fee_paid,
+                    "entry_atr": candle_atr,
+                    "entry_proba": proba,
+                    "tp_price": entry_price + tp_mult * candle_atr,
+                    "sl_price": sl_price,
+                    "hold_countdown": max_hold
+                })
+
+        # Track peak exposure
+        if active_capital_used > peak_active_capital_used:
+            peak_active_capital_used = active_capital_used
+
+        utilization_history.append(active_capital_used / initial_capital * 100)
+
+        current_close = raw_close[raw_idx]
+        unrealized_value = sum((current_close * t["quantity"]) * (1 - fee_rate) for t in active_trades)
+        current_equity = capital + unrealized_value
+
+        equity_curve.append({
+            "time": str(pd.Timestamp(current_time)),
+            "equity": round(current_equity, 2),
+            "in_position": len(active_trades) > 0,
+        })
+
+    # Force close remaining
+    for t in active_trades:
         last_idx = test_indices[-1] if test_indices else n_raw - 1
         exit_price = raw_close[last_idx] * (1 - slippage_rate)
-        exit_fee = exit_price * quantity * fee_rate
-        pnl_gross = (exit_price - entry_price) * quantity
-        pnl_net = pnl_gross - entry_fee_paid - exit_fee
-        capital = capital_in_trade + (exit_price * quantity) - exit_fee
-        capital = max(capital, 0.0)
+        exit_fee = exit_price * t["quantity"] * fee_rate
+        pnl_gross = (exit_price - t["entry_price"]) * t["quantity"]
+        pnl_net = pnl_gross - t["entry_fee_paid"] - exit_fee
 
-        trade_id += 1
-        trade = Trade(
-            trade_id=trade_id,
+        capital += (exit_price * t["quantity"]) - exit_fee
+        capital = max(capital, 0.0)
+        active_capital_used -= t["capital_used"]
+
+        trade_obj = Trade(
+            trade_id=t["trade_id"],
             coin=coin,
-            entry_time=str(pd.Timestamp(entry_time)),
+            entry_time=str(pd.Timestamp(t["entry_time"])),
             exit_time=str(pd.Timestamp(raw_times[last_idx])),
-            entry_price=round(entry_price, 6),
+            entry_price=round(t["entry_price"], 6),
             exit_price=round(exit_price, 6),
-            quantity=round(quantity, 8),
-            capital_used=round(entry_price * quantity + entry_fee_paid, 2),
-            entry_fee=round(entry_fee_paid, 4),
+            quantity=round(t["quantity"], 8),
+            capital_used=round(t["capital_used"], 2),
+            entry_fee=round(t["entry_fee_paid"], 4),
             exit_fee=round(exit_fee, 4),
             pnl_gross=round(pnl_gross, 4),
             pnl_net=round(pnl_net, 4),
-            return_pct=round(pnl_net / (entry_price * quantity) * 100, 4)
-                if entry_price * quantity > 0 else 0.0,
+            return_pct=round(pnl_net / t["capital_used"] * 100, 4) if t["capital_used"] > 0 else 0.0,
             exit_reason="forced_close",
-            hold_candles=max_hold - hold_countdown,
-            atr_at_entry=round(entry_atr, 6),
-            proba=round(entry_proba, 4),
+            hold_candles=max_hold - t["hold_countdown"],
+            atr_at_entry=round(t["entry_atr"], 6),
+            proba=round(t["entry_proba"], 4),
         )
-        trades.append(trade)
+        completed_trades.append(trade_obj)
 
-    return trades, equity_curve
+    avg_utilization = sum(utilization_history) / len(utilization_history) if utilization_history else 0.0
+
+    metrics = {
+        "avg_position_size": np.mean(all_capital_used) if all_capital_used else 0.0,
+        "avg_sl_distance_atr": np.mean(all_sl_distance_atr) if all_sl_distance_atr else 0.0,
+        "peak_active_capital_used": peak_active_capital_used,
+        "capital_utilization_pct": avg_utilization,
+        "signals_rejected_no_capital": signals_rejected_no_capital
+    }
+
+    return completed_trades, equity_curve, metrics
 
 
 # ============================================================================
@@ -487,6 +576,7 @@ def simulate_trading(
 def calculate_metrics(
     trades:          list[Trade],
     equity_curve:    list[dict],
+    sim_metrics:     dict,
     initial_capital: float,
     df_raw:          pd.DataFrame,
     test_indices:    list[int],
@@ -513,7 +603,13 @@ def calculate_metrics(
             total_return_pct=0.0, n_trades=0, n_wins=0, n_losses=0,
             win_rate=0.0, avg_win_pct=0.0, avg_loss_pct=0.0,
             profit_factor=0.0, max_drawdown_pct=0.0, sharpe_ratio=0.0,
-            avg_hold_candles=0.0, n_tp=0, n_sl=0, n_timeout=0,
+            avg_hold_candles=0.0, 
+            avg_position_size=0.0,
+            avg_sl_distance_atr=0.0,
+            peak_active_capital_used=0.0,
+            capital_utilization_pct=0.0,
+            signals_rejected_no_capital=sim_metrics.get("signals_rejected_no_capital", 0),
+            n_tp=0, n_sl=0, n_timeout=0,
             buyhold_return_pct=round(bh_return, 2), alpha_pct=round(-bh_return, 2),
             start_date=str(df_raw["open_time"].iloc[first_idx]),
             end_date=str(df_raw["open_time"].iloc[last_idx]),
@@ -602,6 +698,11 @@ def calculate_metrics(
         max_drawdown_pct=round(max_dd, 2),
         sharpe_ratio=round(sharpe, 4),
         avg_hold_candles=round(avg_hold, 1),
+        avg_position_size=round(sim_metrics.get("avg_position_size", 0.0), 2),
+        avg_sl_distance_atr=round(sim_metrics.get("avg_sl_distance_atr", 0.0), 2),
+        peak_active_capital_used=round(sim_metrics.get("peak_active_capital_used", 0.0), 2),
+        capital_utilization_pct=round(sim_metrics.get("capital_utilization_pct", 0.0), 2),
+        signals_rejected_no_capital=sim_metrics.get("signals_rejected_no_capital", 0),
         n_tp=n_tp,
         n_sl=n_sl,
         n_timeout=n_timeout,
@@ -649,6 +750,11 @@ def print_backtest_report(result: BacktestResult):
           f"  {'✅ >1' if r.profit_factor > 1 else '❌ <1'}")
     print(f"  │  Avg Hold        : {r.avg_hold_candles:.1f} candle"
           f" ({r.avg_hold_candles * 4:.0f}h)")
+    print(f"  │  Avg Position $  : ${r.avg_position_size:,.0f}")
+    print(f"  │  Avg SL Distance : {r.avg_sl_distance_atr:.2f}x ATR")
+    print(f"  │  Peak Exposure   : ${r.peak_active_capital_used:,.0f}")
+    print(f"  │  Capital Util    : {r.capital_utilization_pct:.1f}%")
+    print(f"  │  Rejected (No $) : {r.signals_rejected_no_capital}")
     print(f"  └──────────────────────────────────────────────")
 
     print(f"\n  ┌─ Exit Breakdown ─────────────────────────────")
@@ -815,12 +921,8 @@ def save_backtest_report(result: BacktestResult, out_dir: Path):
 
     # Buat versi serializable (tanpa equity curve yang besar)
     report = asdict(result)
-    # Ringkas equity curve: hanya simpan sample points
-    if result.equity_curve and len(result.equity_curve) > 100:
-        step = len(result.equity_curve) // 100
-        report["equity_curve_sampled"] = result.equity_curve[::step]
-    else:
-        report["equity_curve_sampled"] = result.equity_curve
+    # Simpan seluruh equity curve (tidak di-sample agar perhitungan DD portfolio akurat)
+    report["equity_curve_sampled"] = result.equity_curve
     del report["equity_curve"]
 
     report_path = out_dir / f"{result.coin}_backtest_report.json"
@@ -836,29 +938,42 @@ def save_backtest_report(result: BacktestResult, out_dir: Path):
 
 def run_backtest_single(
     coin:           str,
-    model_type:     str   = "per-coin",
+    model_type:     str   = "combined",
     threshold:      float = THRESHOLD,
     initial_capital: float = INITIAL_CAPITAL,
+    risk_pct:       float = RISK_PCT,
+    max_capital_exposure_pct: float = MAX_CAPITAL_EXPOSURE_PCT,
     fee_rate:       float = FEE_RATE,
     slippage_rate:  float = SLIPPAGE_RATE,
     require_macro_bullish: bool  = REQUIRE_MACRO_BULLISH,
     max_choppiness:        float = MAX_CHOPPINESS,
+    # DEPRECATED
+    capital_per_trade: float = None,
 ) -> BacktestResult:
     """
     Jalankan backtest lengkap untuk satu koin.
     """
+    if capital_per_trade is not None:
+        warnings.warn(
+            "capital_per_trade is DEPRECATED in run_backtest_single. Use risk_pct.",
+            DeprecationWarning, stacklevel=2
+        )
+
     print(f"\n{'═'*65}")
     print(f"  🏦 BACKTEST: {coin}/USDT — Simulasi Trading Offline")
     print(f"{'═'*65}")
     print(f"  Model      : {model_type}")
     print(f"  Threshold  : {threshold}")
     print(f"  Capital    : ${initial_capital:,.2f}")
+    print(f"  Risk/Trade : {risk_pct*100:.1f}% (${initial_capital * risk_pct:,.0f})")
+    print(f"  Max Exposure: {max_capital_exposure_pct*100:.0f}%")
     print(f"  Fee        : {fee_rate * 100:.2f}% per side")
     print(f"  Slippage   : {slippage_rate * 100:.3f}% per side")
     print(f"  Hard Filter: macro_bullish={require_macro_bullish} | "
           f"max_chop={max_choppiness}")
-    print(f"  Exit Rules : TP={TP_MULT}×ATR | SL={SL_MULT}×ATR | "
-          f"Timeout={MAX_HOLD} candle")
+    print(f"  SL Formula : max({SL_ATR_FLOOR}×ATR, swing_low_{SWING_LOOKBACK}c), "
+          f"cap {SL_ATR_CAP}×ATR")
+    print(f"  TP Rule    : {TP_MULT}×ATR | Timeout={MAX_HOLD} candle")
 
     # --- Load data ---
     print(f"\n  📂 Loading data...")
@@ -902,7 +1017,7 @@ def run_backtest_single(
     macro_flags = X_test["is_macro_bullish"].values if "is_macro_bullish" in X_test.columns else None
     choppiness_flags = X_test["choppiness"].values if "choppiness" in X_test.columns else None
 
-    trades, equity_curve = simulate_trading(
+    trades, equity_curve, sim_metrics = simulate_trading(
         predictions=y_proba,
         meta_test=meta_test,
         df_raw=df_raw,
@@ -911,6 +1026,8 @@ def run_backtest_single(
         choppiness_flags=choppiness_flags,
         threshold=threshold,
         initial_capital=initial_capital,
+        risk_pct=risk_pct,
+        max_capital_exposure_pct=max_capital_exposure_pct,
         fee_rate=fee_rate,
         slippage_rate=slippage_rate,
         require_macro_bullish=require_macro_bullish,
@@ -923,6 +1040,7 @@ def run_backtest_single(
     result = calculate_metrics(
         trades=trades,
         equity_curve=equity_curve,
+        sim_metrics=sim_metrics,
         initial_capital=initial_capital,
         df_raw=df_raw,
         test_indices=test_indices,
@@ -1114,28 +1232,41 @@ Examples:
         help=f"Modal awal per koin (default: ${INITIAL_CAPITAL}).",
     )
     parser.add_argument(
+        "--risk-pct", type=float, default=RISK_PCT * 100,
+        help=f"Risk per trade dalam persen dari modal (default: {RISK_PCT * 100}%%). "
+             f"DEPRECATED: --capital-per-trade.",
+    )
+    parser.add_argument(
+        "--max-exposure", type=float, default=MAX_CAPITAL_EXPOSURE_PCT * 100,
+        help=f"Max capital exposure dalam persen (default: {MAX_CAPITAL_EXPOSURE_PCT * 100}%%).",
+    )
+    parser.add_argument(
+        "--capital-per-trade", type=float, default=None,
+        help="DEPRECATED: Gunakan --risk-pct. Jika tetap diberikan, akan diabaikan.",
+    )
+    parser.add_argument(
         "--threshold", type=float, default=THRESHOLD,
         help=f"Probabilitas minimum untuk BUY signal (default: {THRESHOLD}).",
     )
     parser.add_argument(
-        "--combined", action="store_true",
-        help="Gunakan COMBINED model (bukan per-coin model).",
+        "--per-coin", action="store_true",
+        help="Gunakan model per-coin spesifik (default: COMBINED model).",
     )
     parser.add_argument(
         "--fee", type=float, default=FEE_RATE * 100,
-        help=f"Trading fee per side dalam persen (default: {FEE_RATE * 100}%).",
+        help=f"Trading fee per side dalam persen (default: {FEE_RATE * 100}%%).",
     )
     parser.add_argument(
         "--slippage", type=float, default=SLIPPAGE_RATE * 100,
-        help=f"Slippage per side dalam persen (default: {SLIPPAGE_RATE * 100}%).",
+        help=f"Slippage per side dalam persen (default: {SLIPPAGE_RATE * 100}%%).",
     )
     parser.add_argument(
         "--sweep", action="store_true",
         help="Jalankan threshold sweep untuk menemukan threshold optimal.",
     )
     parser.add_argument(
-        "--require-macro-filter", action="store_true",
-        help="Aktifkan hard filter macro bullish (blokir entry saat bearish). Default: OFF.",
+        "--disable-macro-filter", action="store_false", dest="require_macro_filter",
+        help="Matikan hard filter macro bullish. Default filter adalah ON.",
     )
     parser.add_argument(
         "--max-chop", type=float, default=MAX_CHOPPINESS,
@@ -1146,7 +1277,15 @@ Examples:
     # Convert percentage to ratio
     fee = args.fee / 100
     slippage = args.slippage / 100
-    model_type = "combined" if args.combined else "per-coin"
+    risk_pct = args.risk_pct / 100
+    max_exposure_pct = args.max_exposure / 100
+    model_type = "per-coin" if args.per_coin else "combined"
+
+    if args.capital_per_trade is not None:
+        warnings.warn(
+            "--capital-per-trade is DEPRECATED. Use --risk-pct instead.",
+            DeprecationWarning
+        )
 
     print("=" * 65)
     print("CRYPTO AI — BACKTESTING ENGINE")
@@ -1155,13 +1294,16 @@ Examples:
     print(f"  Mode       : {'Threshold Sweep' if args.sweep else 'Standard Backtest'}")
     print(f"  Model      : {model_type}")
     print(f"  Capital    : ${args.capital:,.2f} per coin")
+    print(f"  Risk/Trade : {risk_pct*100:.1f}% (${args.capital * risk_pct:,.0f})")
+    print(f"  Max Exposure: {max_exposure_pct*100:.0f}%")
     print(f"  Threshold  : {args.threshold}")
     print(f"  Fee        : {fee * 100:.3f}% per side")
     print(f"  Slippage   : {slippage * 100:.3f}% per side")
     print(f"  Hard Filter: macro_bullish={args.require_macro_filter} | "
           f"max_chop={args.max_chop}")
-    print(f"  Exit Rules : TP={TP_MULT}×ATR | SL={SL_MULT}×ATR | "
-          f"Max={MAX_HOLD} candle")
+    print(f"  SL Formula : max({SL_ATR_FLOOR}×ATR, swing_low_{SWING_LOOKBACK}c), "
+          f"cap {SL_ATR_CAP}×ATR")
+    print(f"  TP Rule    : {TP_MULT}×ATR | Timeout={MAX_HOLD} candle")
     print("=" * 65)
 
     target_coins = [args.coin.upper()] if args.coin else COINS
@@ -1187,6 +1329,8 @@ Examples:
                     model_type=model_type,
                     threshold=args.threshold,
                     initial_capital=args.capital,
+                    risk_pct=risk_pct,
+                    max_capital_exposure_pct=max_exposure_pct,
                     fee_rate=fee,
                     slippage_rate=slippage,
                     require_macro_bullish=args.require_macro_filter,

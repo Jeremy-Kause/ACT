@@ -16,8 +16,8 @@ Logika Triple Barrier:
 
 Parameter default (4h swing trading):
     TP_MULT   = 2.0  × ATR  (risk:reward ~ 1:2)
-    SL_MULT   = 1.5  × ATR
-    MAX_HOLD  = 16 candle   (= ~2.7 hari kalender)
+    SL_MULT   = 1.0  × ATR
+    MAX_HOLD  = 20 candle   (= ~3.3 hari kalender)
     ATR_PERIOD= 14
 
 Output: CSV dengan kolom asli + [atr_14, tp_price, sl_price,
@@ -56,13 +56,13 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 
 RAW_DIR     = Path("data/raw")
 LABELED_DIR = Path("data/labeled")
-COINS       = ["BTC", "BNB", "SOL", "XRP", "ETH"]
+COINS       = ["BTC", "BNB", "SOL", "XRP", "ETH", "ADA", "DOGE"]
 INTERVAL    = "4h"          # Fokus swing trading
 
 # Triple Barrier Parameters
 TP_MULT    = 2.0   # Take Profit = entry + TP_MULT × ATR
-SL_MULT    = 1.5   # Stop Loss   = entry - SL_MULT × ATR
-MAX_HOLD   = 16    # Maksimum candle ditahan (16 × 4h = ~2.7 hari)
+SL_MULT    = 1.0   # Stop Loss   = entry - SL_MULT × ATR
+MAX_HOLD   = 20    # Maksimum candle ditahan (20 × 4h = ~3.3 hari)
 ATR_PERIOD = 14    # Period ATR untuk dynamic barrier
 
 
@@ -87,6 +87,38 @@ def _compute_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
 
     atr = tr.ewm(alpha=1 / period, adjust=False, min_periods=period).mean()
     return atr
+
+
+def _check_timestamp_continuity(
+    df: pd.DataFrame,
+    expected_interval: str = "4h",
+) -> None:
+    """
+    Validasi bahwa timestamp candle berurutan tanpa gap.
+    Cetak warning jika ada gap (exchange downtime, missing data),
+    tapi tidak menghentikan eksekusi.
+    """
+    interval_map = {
+        "1h": pd.Timedelta(hours=1),
+        "4h": pd.Timedelta(hours=4),
+        "1d": pd.Timedelta(days=1),
+    }
+    expected_td = interval_map.get(expected_interval)
+    if expected_td is None or "open_time" not in df.columns:
+        return
+
+    diffs = df["open_time"].diff().dropna()
+    gaps = diffs[diffs > expected_td]
+
+    if len(gaps) > 0:
+        print(f"  ⚠ Timestamp gaps detected: {len(gaps)} gap(s)")
+        for idx in gaps.index[:5]:  # Show max 5 gaps
+            gap_start = df["open_time"].iloc[idx - 1]
+            gap_end   = df["open_time"].iloc[idx]
+            print(f"    Gap: {gap_start} → {gap_end} "
+                  f"(missing ~{int(gaps[idx] / expected_td) - 1} candle(s))")
+        if len(gaps) > 5:
+            print(f"    ... and {len(gaps) - 5} more gap(s)")
 
 
 # ============================================================================
@@ -126,16 +158,23 @@ def apply_triple_barrier(
 
     # Inisialisasi kolom output
     n = len(result)
-    barrier_touched  = np.full(n, "none",  dtype=object)
-    candles_to_exit  = np.full(n, np.nan,  dtype=float)
-    labels           = np.full(n, np.nan,  dtype=float)
-    tp_prices        = np.full(n, np.nan,  dtype=float)
-    sl_prices        = np.full(n, np.nan,  dtype=float)
+    barrier_touched    = np.full(n, "none",  dtype=object)
+    candles_to_exit    = np.full(n, np.nan,  dtype=float)
+    labels             = np.full(n, np.nan,  dtype=float)
+    tp_prices          = np.full(n, np.nan,  dtype=float)
+    sl_prices          = np.full(n, np.nan,  dtype=float)
+    actual_exit_prices = np.full(n, np.nan,  dtype=float)
 
     close_arr  = result["close"].values
     high_arr   = result["high"].values
     low_arr    = result["low"].values
+    open_arr   = result["open"].values
     atr_arr    = result["atr_14"].values
+
+    # Simultaneous hit tracking
+    simultaneous_count = 0
+    simul_upper = 0
+    simul_lower = 0
 
     for i in range(n - max_hold):
         entry_close = close_arr[i]
@@ -154,40 +193,59 @@ def apply_triple_barrier(
         # Scan candle ke depan: cek high (TP) dan low (SL)
         hit = "time"
         exit_candle = max_hold  # default: timeout
+        act_price = close_arr[i + max_hold]
 
         for j in range(1, max_hold + 1):
             future_high = high_arr[i + j]
             future_low  = low_arr[i + j]
+            future_open = open_arr[i + j]
 
-            # Kedua barrier bisa kena dalam satu candle (gap/spike)
-            # Prioritas: cek SL dulu (konservatif — worst case)
             upper_hit = future_high >= tp
             lower_hit = future_low  <= sl
 
             if upper_hit and lower_hit:
-                # Candle melewati keduanya: SL (lower) diprioritaskan
-                # Conservative assumption: worst-case scenario
-                hit = "lower"
+                # Kedua barrier kena dalam satu candle (gap/spike)
+                simultaneous_count += 1
+                dist_to_tp = tp - future_open
+                dist_to_sl = future_open - sl
+
+                if dist_to_tp < dist_to_sl:
+                    hit = "upper"
+                    simul_upper += 1
+                    act_price = tp
+                else:
+                    hit = "lower"
+                    simul_lower += 1
+                    act_price = min(sl, future_open) if future_open < sl else sl
                 exit_candle = j
                 break
             elif upper_hit:
                 hit = "upper"
                 exit_candle = j
+                act_price = tp
                 break
             elif lower_hit:
                 hit = "lower"
                 exit_candle = j
+                act_price = min(sl, future_open) if future_open < sl else sl
                 break
 
-        barrier_touched[i] = hit
-        candles_to_exit[i] = exit_candle
-        labels[i]          = 1.0 if hit == "upper" else 0.0
+        barrier_touched[i]    = hit
+        candles_to_exit[i]    = exit_candle
+        labels[i]             = 1.0 if hit == "upper" else 0.0
+        actual_exit_prices[i] = act_price
 
-    result["tp_price"]        = tp_prices
-    result["sl_price"]        = sl_prices
-    result["barrier_touched"] = barrier_touched
-    result["candles_to_exit"] = candles_to_exit
-    result["label"]           = labels
+    result["tp_price"]           = tp_prices
+    result["sl_price"]           = sl_prices
+    result["barrier_touched"]    = barrier_touched
+    result["candles_to_exit"]    = candles_to_exit
+    result["label"]              = labels
+    result["actual_exit_price"]  = actual_exit_prices
+
+    # Log simultaneous hit summary
+    if simultaneous_count > 0:
+        print(f"  ⚡ Simultaneous hits: {simultaneous_count} "
+              f"(→ upper: {simul_upper}, → lower: {simul_lower})")
 
     # Drop baris yang tidak bisa di-label:
     # 1. Awal data (ATR NaN atau barrier belum bisa dihitung)
@@ -347,6 +405,8 @@ def run_labeling(
               f"({df['open_time'].iloc[0].strftime('%Y-%m-%d')} → "
               f"{df['open_time'].iloc[-1].strftime('%Y-%m-%d')})")
 
+        # Cek timestamp continuity
+        _check_timestamp_continuity(df, expected_interval=INTERVAL)
         # Apply Triple Barrier
         df_labeled = apply_triple_barrier(
             df,

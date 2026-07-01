@@ -32,7 +32,7 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 
 LABELED_DIR  = Path("data/labeled")
 FEATURES_DIR = Path("data/features")
-COINS        = ["BTC", "BNB", "SOL", "XRP", "ETH"]
+COINS        = ["BTC", "BNB", "SOL", "XRP", "ETH", "ADA", "DOGE"]
 INTERVAL     = "4h"
 
 # Rasio split kronologis

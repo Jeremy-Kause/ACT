@@ -255,6 +255,22 @@ def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
     return atr
 
 
+def calculate_swing_low(df: pd.DataFrame, lookback: int = 5) -> pd.Series:
+    """
+    Swing Low — Rolling minimum of `low` column over lookback candles.
+    ──────────────────────────────────────────────────────────────────
+    Returns a Series where each value is the lowest low of the
+    `lookback` candles *immediately preceding* the current candle.
+    Uses .shift(1) to prevent lookahead bias — only completed
+    candles before the entry candle are considered.
+
+    The first `lookback` rows will be NaN (insufficient history).
+
+    Used as structural support anchor for adaptive stop-loss placement.
+    """
+    swing_low = df["low"].rolling(lookback).min().shift(1)
+    return swing_low
+
 def calculate_bb_width(df: pd.DataFrame, period: int = 20, std_dev: int = 2,
                        bb_df: pd.DataFrame = None) -> pd.Series:
     """

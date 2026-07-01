@@ -43,7 +43,7 @@ BASE_URL = "https://data-api.binance.vision"
 KLINES_ENDPOINT = f"{BASE_URL}/api/v3/klines"
 
 # Daftar koin dan timeframe
-SYMBOLS = ["BTCUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ETHUSDT"]
+SYMBOLS = ["BTCUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ETHUSDT", "ADAUSDT", "DOGEUSDT"]
 INTERVALS = ["4h", "1h", "1d"]
 
 # Batas per request (max Binance = 1000)

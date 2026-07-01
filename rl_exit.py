@@ -58,15 +58,16 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
 # KONFIGURASI
 # ============================================================================
 
+from labeling import MAX_HOLD, SL_MULT
+
 COINS      = ["BTC", "BNB", "SOL", "XRP", "ETH"]
 INTERVAL   = "4h"
 MODEL_DIR  = Path("models/rl")
 LOG_DIR    = Path("reports/rl_tensorboard")
 REPORT_DIR = Path("reports/training_exit")
 
-MAX_HOLD_4H = 16
-MAX_HOLD_1H = MAX_HOLD_4H * 4  # 64 jam
-SL_MULT  = 1.5
+MAX_HOLD_4H = MAX_HOLD
+MAX_HOLD_1H = MAX_HOLD_4H * 4  # (Misal 20 * 4 = 80 jam)
 
 
 # ============================================================================

@@ -104,27 +104,7 @@ OPTUNA_SEARCH_SPACE = {
 
 def compute_regression_target(df_labeled: pd.DataFrame) -> pd.DataFrame:
     df = df_labeled.copy().reset_index(drop=True)
-    exit_prices = np.full(len(df), np.nan)
-    
-    upper_mask = df["barrier_touched"] == "upper"
-    exit_prices[upper_mask] = df.loc[upper_mask, "tp_price"]
-    
-    lower_mask = df["barrier_touched"] == "lower"
-    exit_prices[lower_mask] = df.loc[lower_mask, "sl_price"]
-    
-    time_mask = df["barrier_touched"] == "time"
-    valid_indices = df.index + df["candles_to_exit"]
-    
-    for i in df.index[time_mask]:
-        exit_idx = int(valid_indices[i])
-        if exit_idx < len(df):
-            exit_prices[i] = df.loc[exit_idx, "close"]
-        else:
-            exit_prices[i] = df.loc[len(df)-1, "close"]
-            
-    df["exit_price"] = exit_prices
-    df["target_return_pct"] = (df["exit_price"] - df["close"]) / df["close"] * 100
-    
+    df["target_return_pct"] = (df["actual_exit_price"] - df["close"]) / df["close"] * 100
     return df[["open_time", "target_return_pct"]]
 
 def load_regression_data(coin: str, split: str) -> tuple[pd.DataFrame, pd.Series]:

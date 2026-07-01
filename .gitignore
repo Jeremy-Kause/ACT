@@ -10,3 +10,6 @@ data/
 CONTEXT.md
 /openspec
 /.agent
+.gitignore
+/scratch
+run_pipeline.ps1
