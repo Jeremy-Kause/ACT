@@ -13,7 +13,7 @@ class CryptoSequenceDataset(Dataset):
         # For a robust approach, log returns could be used. Here we use relative scaling.
         
     def __len__(self):
-        return len(self.features) - self.window_size
+        return len(self.features) - self.window_size + 1
         
     def __getitem__(self, idx):
         # Extract window
@@ -27,7 +27,8 @@ class CryptoSequenceDataset(Dataset):
         base_volume = window[0, 4] if window[0, 4] != 0 else 1.0
         window[:, 4] = window[:, 4] / base_volume
         
-        target = self.targets[idx + self.window_size]
+        target_idx = idx + self.window_size
+        target = self.targets[target_idx] if target_idx < len(self.targets) else 0.0
         
         return torch.tensor(window, dtype=torch.float32), torch.tensor([target], dtype=torch.float32)
 

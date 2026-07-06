@@ -9,7 +9,7 @@ def test_dataset_shapes():
     df = pd.DataFrame(data, columns=['open', 'high', 'low', 'close', 'volume', 'target'])
     
     dataset = CryptoSequenceDataset(df, window_size=60)
-    assert len(dataset) == 100 - 60
+    assert len(dataset) == 100 - 60 + 1
     
     X, y = dataset[0]
     assert isinstance(X, torch.Tensor)
