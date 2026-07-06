@@ -1,0 +1,40 @@
+import torch
+from torch.utils.data import Dataset, DataLoader
+import pandas as pd
+import numpy as np
+
+class CryptoSequenceDataset(Dataset):
+    def __init__(self, df: pd.DataFrame, window_size: int = 60):
+        self.window_size = window_size
+        self.features = df[['open', 'high', 'low', 'close', 'volume']].values
+        self.targets = df['target'].values if 'target' in df.columns else np.zeros(len(df))
+        
+        # Simple normalization: divide by the first row in the window
+        # For a robust approach, log returns could be used. Here we use relative scaling.
+        
+    def __len__(self):
+        return len(self.features) - self.window_size
+        
+    def __getitem__(self, idx):
+        # Extract window
+        window = self.features[idx:idx + self.window_size].copy()
+        
+        # Normalize window relative to its first candle's close price (index 3)
+        base_price = window[0, 3] if window[0, 3] != 0 else 1.0
+        window = window / base_price
+        
+        target = self.targets[idx + self.window_size - 1]
+        
+        return torch.tensor(window, dtype=torch.float32), torch.tensor([target], dtype=torch.float32)
+
+def create_dl_dataloaders(df, window_size=60, batch_size=32, train_split=0.8):
+    dataset = CryptoSequenceDataset(df, window_size)
+    train_size = int(len(dataset) * train_split)
+    val_size = len(dataset) - train_size
+    
+    train_ds, val_ds = torch.utils.data.random_split(dataset, [train_size, val_size])
+    
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
+    
+    return train_loader, val_loader
