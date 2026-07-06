@@ -612,6 +612,10 @@ def calculate_all_indicators(df: pd.DataFrame) -> pd.DataFrame:
     result["atr_ratio"] = calculate_atr_ratio(df)
     result["volume_ratio"] = calculate_volume_ratio(df)
 
+    # Market Regime / Context Features (To address out-of-sample shift)
+    result["macro_trend"] = df["close"] / result["sma_200"]
+    result["volatility_regime"] = result["atr_14"] / result["atr_14"].rolling(100).mean()
+
     return result
 
 

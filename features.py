@@ -56,18 +56,16 @@ VAL_RATIO   = 0.15
 SELECTED_FEATURES = [
     # --- TREND ---
     "adx",              # Kekuatan trend (0-100), tidak ada arah
-    "plus_di",          # Kekuatan bullish (+DI)
     "minus_di",         # Kekuatan bearish (-DI)
     "ema_distance_20",  # (Close - EMA20) / ATR → sudah normalized
 
     # --- MACRO GATEKEEPER (1D) ---
-    "is_macro_bullish", # 1D Close > EMA50 & ADX > 20 (Shifted 1 period)
+    # is_macro_bullish dropped
 
     # --- MOMENTUM ---
     "rsi_14",           # RSI 14 (0-100), sudah bounded
     "macd_hist",        # MACD Histogram — rate of change momentum
     "stoch_k",          # Stochastic %K (0-100)
-    "stoch_d",          # Stochastic %D (0-100)
     "roc_10",           # Rate of Change 10 periode (%)
 
     # --- VOLATILITAS ---
@@ -78,9 +76,10 @@ SELECTED_FEATURES = [
     # --- VOLUME ---
     "volume_ratio",     # Volume / Volume_SMA(20) — relative volume
 
-    # --- MARKET REGIME ---
-    "choppiness",       # Choppiness Index (38=trending, 62=choppy)
-    # "is_trending" → DROPPED: SHAP=0.0007 (redundant with adx+choppiness)
+    # --- REGIME & MACRO ---
+    "choppiness",       # Choppiness index (Trending vs Ranging)
+    "macro_trend",      # Close / SMA200 (Jarak dari trend jangka panjang)
+    "volatility_regime",# ATR / SMA(ATR, 100) (Relatif terhadap historis)
 
     # --- STATISTICAL ---
     "zscore_20",        # Z-Score 20 periode — mean reversion signal
@@ -116,7 +115,7 @@ EXCLUDED_COLS = [
 ]
 
 # Fitur boolean yang TIDAK perlu di-scale
-BINARY_FEATURES = ["is_macro_bullish"]
+BINARY_FEATURES = []
 
 
 # ============================================================================
@@ -251,21 +250,24 @@ def chronological_split(
     val_ratio: float   = VAL_RATIO,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Split data secara kronologis (tidak ada shuffling).
-
-    Train | Val | Test
-    70%   | 15% | 15%
-
-    PENTING: Data harus sudah di-sort by open_time sebelum dipanggil.
-    Tidak ada data dari masa depan yang bocor ke masa lalu.
+    Split data secara kronologis (berdasarkan tanggal).
+    Train/Val: Data sebelum 1 Maret 2026
+    Test: Data mulai 1 Maret 2026 (sisanya).
+    Train/Val displit secara kronologis berdasarkan rasio relatif.
     """
-    n = len(df)
-    train_end = int(n * train_ratio)
-    val_end   = int(n * (train_ratio + val_ratio))
+    cutoff_date = pd.to_datetime('2026-03-01', utc=True)
+    df['open_time'] = pd.to_datetime(df['open_time'], utc=True)
+    
+    train_val = df[df['open_time'] < cutoff_date].copy()
+    test = df[df['open_time'] >= cutoff_date].copy()
+    
+    n = len(train_val)
+    # Normalisasi rasio untuk train/val
+    rel_train_ratio = train_ratio / (train_ratio + val_ratio)
+    train_end = int(n * rel_train_ratio)
 
-    train = df.iloc[:train_end].copy()
-    val   = df.iloc[train_end:val_end].copy()
-    test  = df.iloc[val_end:].copy()
+    train = train_val.iloc[:train_end].copy()
+    val   = train_val.iloc[train_end:].copy()
 
     return train, val, test
 

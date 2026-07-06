@@ -92,9 +92,9 @@ DEFAULT_PARAMS = {
     "n_estimators":      500,          # Banyak trees, tapi early stopping akan potong
     "max_depth":         3,            # SANGAT dangkal → anti-overfit
     "learning_rate":     0.02,         # Sangat lambat → generalisasi lebih baik
-    "subsample":         0.7,          # 70% data per tree → lebih stochastic
+    "subsample":         0.6,          # 60% data per tree → lebih stochastic
     "colsample_bytree":  0.6,          # 60% fitur per tree → diversitas tree
-    "min_child_weight":  10,           # Min 10 samples per leaf → anti-noise
+    "min_child_weight":  20,           # Min 20 samples per leaf → anti-noise
     "gamma":             1.0,          # Loss reduction tinggi → hanya split bermakna
     "reg_alpha":         1.0,          # L1 regularization kuat → sparsity
     "reg_lambda":        5.0,          # L2 regularization kuat → shrinkage
@@ -309,7 +309,7 @@ def evaluate_model(
     X:        pd.DataFrame,
     y:        pd.Series,
     set_name: str = "Test",
-    threshold: float = 0.5,
+    threshold: float = 0.50,
 ) -> dict:
     """
     Evaluasi model pada satu split (val/test).

@@ -1,0 +1,852 @@
+<!--
+================================================================================
+ACT — Labeling Performance Dashboard (Minimalist)
+================================================================================
+CARA MENJALANKAN:
+  1. python ui/generate_data.py
+  2. cd ui && python -m http.server 8080
+  3. Buka http://localhost:8080
+
+ZOOM: Scroll untuk zoom in/out pada chart. Drag untuk pan.
+      Double-click untuk reset zoom.
+================================================================================
+-->
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ACT — Labeling Dashboard</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3"></script>
+    <script src="https://cdn.jsdelivr.net/npm/hammerjs@2"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2"></script>
+    <style>
+        :root {
+            --bg: #ffffff;
+            --bg-card: #fafafa;
+            --border: #e5e5e5;
+            --border-light: #f0f0f0;
+            --text: #111111;
+            --text-secondary: #666666;
+            --text-muted: #999999;
+            --buy: #16a34a;
+            --buy-bg: rgba(22, 163, 74, 0.08);
+            --hold: #dc2626;
+            --hold-bg: rgba(220, 38, 38, 0.08);
+            --tp: #16a34a;
+            --sl: #dc2626;
+            --time-barrier: #d97706;
+            --time-bg: rgba(217, 119, 6, 0.08);
+            --font: 'Inter', -apple-system, system-ui, sans-serif;
+            --mono: 'JetBrains Mono', monospace;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: var(--font);
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.5;
+        }
+
+        /* Loading */
+        #loading {
+            position: fixed; inset: 0;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            background: var(--bg); z-index: 1000;
+        }
+        #loading.hidden { display: none; }
+        .spinner {
+            width: 32px; height: 32px;
+            border: 2px solid var(--border);
+            border-top-color: var(--text);
+            border-radius: 50%;
+            animation: spin 0.7s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .loading-text { margin-top: 12px; color: var(--text-muted); font-size: 13px; }
+
+        /* Error */
+        #error-state {
+            display: none; position: fixed; inset: 0;
+            flex-direction: column; align-items: center; justify-content: center;
+            background: var(--bg); z-index: 999;
+        }
+        #error-state.visible { display: flex; }
+        .error-title { font-size: 16px; font-weight: 600; margin-bottom: 8px; }
+        .error-msg { color: var(--text-secondary); font-size: 13px; max-width: 420px; text-align: center; }
+        .error-code {
+            font-family: var(--mono); font-size: 12px;
+            background: var(--bg-card); border: 1px solid var(--border);
+            padding: 8px 16px; border-radius: 6px; margin-top: 12px;
+        }
+
+        /* Header */
+        .header {
+            border-bottom: 1px solid var(--border);
+            padding: 16px 24px;
+        }
+        .header-inner {
+            max-width: 1280px; margin: 0 auto;
+            display: flex; align-items: center; justify-content: space-between;
+            flex-wrap: wrap; gap: 12px;
+        }
+        .header-title { font-size: 16px; font-weight: 700; letter-spacing: -0.3px; }
+        .header-meta { font-size: 12px; color: var(--text-muted); font-family: var(--mono); }
+        .header-params { display: flex; gap: 12px; flex-wrap: wrap; }
+        .param {
+            font-size: 11px; font-family: var(--mono);
+            color: var(--text-muted);
+            background: var(--bg-card); border: 1px solid var(--border);
+            padding: 4px 10px; border-radius: 4px;
+        }
+        .param b { color: var(--text); font-weight: 600; }
+
+        /* Controls bar */
+        .controls {
+            max-width: 1280px; margin: 16px auto; padding: 0 24px;
+            display: flex; gap: 24px; align-items: center; flex-wrap: wrap;
+        }
+        .control-group { display: flex; align-items: center; gap: 8px; }
+        .control-label {
+            font-size: 11px; font-weight: 600; text-transform: uppercase;
+            letter-spacing: 0.8px; color: var(--text-muted);
+        }
+        .pill-group {
+            display: flex; gap: 2px;
+            background: var(--bg-card); border: 1px solid var(--border);
+            border-radius: 6px; padding: 2px;
+        }
+        .pill {
+            padding: 6px 14px; border: none; background: none;
+            font-family: var(--font); font-size: 13px; font-weight: 500;
+            color: var(--text-secondary); cursor: pointer;
+            border-radius: 4px; transition: all 0.15s;
+        }
+        .pill:hover { color: var(--text); background: rgba(0,0,0,0.03); }
+        .pill.active { color: #fff; background: var(--text); }
+        .pill.all-pill { font-size: 12px; }
+
+        /* Main */
+        .main { max-width: 1280px; margin: 0 auto; padding: 0 24px 48px; }
+
+        /* Cards */
+        .card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 16px;
+        }
+        .card-title {
+            font-size: 11px; font-weight: 600; text-transform: uppercase;
+            letter-spacing: 0.8px; color: var(--text-muted); margin-bottom: 14px;
+        }
+        .zoom-hint {
+            font-size: 10px; color: var(--text-muted); font-style: italic;
+            float: right; font-weight: 400; text-transform: none; letter-spacing: 0;
+        }
+
+        /* Summary grid */
+        .summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 12px; margin-bottom: 16px;
+        }
+        .stat {
+            background: var(--bg-card); border: 1px solid var(--border);
+            border-radius: 8px; padding: 16px;
+        }
+        .stat-label {
+            font-size: 10px; font-weight: 600; text-transform: uppercase;
+            letter-spacing: 0.8px; color: var(--text-muted); margin-bottom: 4px;
+        }
+        .stat-value { font-size: 24px; font-weight: 700; font-family: var(--mono); }
+        .stat-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+        .stat-value.buy { color: var(--buy); }
+        .stat-value.hold { color: var(--hold); }
+
+        /* Chart layouts */
+        .charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+        .chart-wrap { position: relative; width: 100%; }
+        .chart-wrap.tall { min-height: 380px; }
+        .chart-wrap.mid  { min-height: 260px; }
+
+        /* Table */
+        .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .tbl th {
+            text-align: left; padding: 8px 12px; font-size: 10px; font-weight: 600;
+            text-transform: uppercase; letter-spacing: 0.6px; color: var(--text-muted);
+            border-bottom: 2px solid var(--border);
+        }
+        .tbl td {
+            padding: 8px 12px; border-bottom: 1px solid var(--border-light);
+            font-family: var(--mono); font-size: 12px;
+        }
+        .tbl .coin-name { font-family: var(--font); font-weight: 700; }
+
+        /* Views */
+        #single-coin-view, #all-coins-view { display: none; }
+        #single-coin-view.visible, #all-coins-view.visible { display: block; }
+
+        @media (max-width: 768px) {
+            .charts-row { grid-template-columns: 1fr; }
+            .controls { flex-direction: column; align-items: flex-start; }
+            .main, .controls { padding: 0 12px; }
+            .header { padding: 12px; }
+        }
+    </style>
+</head>
+<body>
+    <div id="loading"><div class="spinner"></div><div class="loading-text">Loading…</div></div>
+    <div id="error-state">
+        <div class="error-title">Data tidak ditemukan</div>
+        <div class="error-msg" id="error-message"></div>
+        <div class="error-code">python ui/generate_data.py</div>
+    </div>
+
+    <header class="header">
+        <div class="header-inner">
+            <div>
+                <div class="header-title">ACT — Labeling Performance</div>
+                <div class="header-meta" id="header-meta"></div>
+            </div>
+            <div class="header-params" id="header-params"></div>
+        </div>
+    </header>
+
+    <nav class="controls">
+        <div class="control-group">
+            <span class="control-label">Coin</span>
+            <div class="pill-group" id="coin-tabs"></div>
+        </div>
+        <div class="control-group">
+            <span class="control-label">Timeframe</span>
+            <div class="pill-group" id="tf-tabs"></div>
+        </div>
+    </nav>
+
+    <main class="main">
+        <div id="single-coin-view">
+            <div class="summary-grid" id="summary-cards"></div>
+
+            <div class="card">
+                <div class="card-title">
+                    Price Chart <span id="price-tf-label"></span>
+                    <span class="zoom-hint">scroll zoom · drag pan · double-click reset</span>
+                </div>
+                <div class="chart-wrap tall"><canvas id="priceChart"></canvas></div>
+            </div>
+
+            <div id="label-overlay-section" class="card">
+                <div class="card-title">
+                    Label Overlay (4h)
+                    <span class="zoom-hint">scroll zoom · drag pan · double-click reset</span>
+                </div>
+                <div class="chart-wrap tall"><canvas id="labelChart"></canvas></div>
+            </div>
+
+            <div class="charts-row">
+                <div class="card">
+                    <div class="card-title">Label Distribution</div>
+                    <div class="chart-wrap"><canvas id="donutChart"></canvas></div>
+                </div>
+                <div class="card">
+                    <div class="card-title">Barrier Breakdown</div>
+                    <div class="chart-wrap"><canvas id="barrierChart"></canvas></div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-title">
+                    Rolling BUY Ratio
+                    <span class="zoom-hint">scroll zoom · drag pan · double-click reset</span>
+                </div>
+                <div class="chart-wrap mid"><canvas id="ratioChart"></canvas></div>
+            </div>
+
+            <div class="card">
+                <div class="card-title">Exit Timing Distribution</div>
+                <div class="chart-wrap mid"><canvas id="exitChart"></canvas></div>
+            </div>
+        </div>
+
+        <div id="all-coins-view">
+            <div class="card">
+                <div class="card-title">BUY % Comparison</div>
+                <div class="chart-wrap mid"><canvas id="allBuyChart"></canvas></div>
+            </div>
+            <div class="card">
+                <div class="card-title">Barrier Breakdown Comparison</div>
+                <div class="chart-wrap" style="min-height:300px"><canvas id="allBarrierChart"></canvas></div>
+            </div>
+            <div class="card">
+                <div class="card-title">Summary Table</div>
+                <div style="overflow-x:auto">
+                    <table class="tbl" id="comparison-table">
+                        <thead><tr>
+                            <th>Coin</th><th>Total</th><th>BUY</th><th>HOLD</th>
+                            <th>BUY%</th><th>Upper%</th><th>Lower%</th><th>Time%</th>
+                            <th>Avg Exit BUY</th><th>Avg Exit HOLD</th><th>Date Range</th>
+                        </tr></thead>
+                        <tbody id="comparison-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </main>
+
+<script>
+/* ==================================================================
+   STATE
+   ================================================================== */
+let DATA = null;
+let currentCoin = null;
+let currentTF = '4h';
+const charts = {};
+
+function destroyChart(id) { if (charts[id]) { charts[id].destroy(); delete charts[id]; } }
+function destroyAll() { Object.keys(charts).forEach(destroyChart); }
+
+/* ==================================================================
+   CHART.JS DEFAULTS — minimal B&W
+   ================================================================== */
+Chart.defaults.color = '#999';
+Chart.defaults.borderColor = '#eee';
+Chart.defaults.font.family = "'Inter', sans-serif";
+Chart.defaults.font.size = 11;
+Chart.defaults.plugins.legend.labels.usePointStyle = true;
+Chart.defaults.plugins.legend.labels.pointStyleWidth = 8;
+Chart.defaults.plugins.tooltip.backgroundColor = '#111';
+Chart.defaults.plugins.tooltip.titleColor = '#fff';
+Chart.defaults.plugins.tooltip.bodyColor = '#ccc';
+Chart.defaults.plugins.tooltip.borderColor = '#333';
+Chart.defaults.plugins.tooltip.borderWidth = 1;
+Chart.defaults.plugins.tooltip.cornerRadius = 4;
+Chart.defaults.plugins.tooltip.padding = 8;
+
+/* Zoom plugin defaults */
+const ZOOM_OPTS = {
+    zoom: {
+        wheel: { enabled: true, speed: 0.05 },
+        pinch: { enabled: true },
+        mode: 'x',
+    },
+    pan: {
+        enabled: true,
+        mode: 'x',
+    },
+};
+
+/* ==================================================================
+   LOAD
+   ================================================================== */
+async function loadData() {
+    try {
+        const r = await fetch('data/dashboard_data.json');
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        DATA = await r.json();
+        init();
+    } catch (e) {
+        document.getElementById('loading').classList.add('hidden');
+        document.getElementById('error-state').classList.add('visible');
+        document.getElementById('error-message').textContent =
+            `Tidak bisa memuat data. Jalankan generate_data.py terlebih dahulu.\n${e.message}`;
+    }
+}
+
+/* ==================================================================
+   INIT
+   ================================================================== */
+function init() {
+    const p = DATA.parameters;
+    document.getElementById('header-meta').textContent =
+        `Generated ${new Date(DATA.generated_at).toLocaleString('id-ID')}`;
+    document.getElementById('header-params').innerHTML =
+        `<span class="param">TP <b>${p.tp_mult}×</b></span>` +
+        `<span class="param">SL <b>${p.sl_mult}×</b></span>` +
+        `<span class="param">Hold <b>${p.max_hold}</b></span>` +
+        `<span class="param">ATR <b>${p.atr_period}</b></span>`;
+
+    // Coin tabs
+    const coins = Object.keys(DATA.coins);
+    const coinTabs = document.getElementById('coin-tabs');
+    const allBtn = document.createElement('button');
+    allBtn.className = 'pill all-pill';
+    allBtn.textContent = 'All';
+    allBtn.onclick = () => selectCoin(null);
+    coinTabs.appendChild(allBtn);
+    coins.forEach(c => {
+        const b = document.createElement('button');
+        b.className = 'pill'; b.textContent = c; b.id = `tab-${c}`;
+        b.onclick = () => selectCoin(c);
+        coinTabs.appendChild(b);
+    });
+
+    // Timeframe tabs
+    const intervals = p.intervals || ['1h','4h','1d'];
+    const tfTabs = document.getElementById('tf-tabs');
+    intervals.forEach(tf => {
+        const b = document.createElement('button');
+        b.className = 'pill'; b.textContent = tf; b.id = `tf-${tf}`;
+        b.onclick = () => selectTF(tf);
+        tfTabs.appendChild(b);
+    });
+
+    document.getElementById('loading').classList.add('hidden');
+    selectCoin(coins[0]);
+    selectTF('4h');
+}
+
+/* ==================================================================
+   SELECTION
+   ================================================================== */
+function selectCoin(coin) {
+    currentCoin = coin;
+    document.querySelectorAll('#coin-tabs .pill').forEach(t => t.classList.remove('active'));
+    if (coin) document.getElementById(`tab-${coin}`).classList.add('active');
+    else document.querySelector('.all-pill').classList.add('active');
+    render();
+}
+
+function selectTF(tf) {
+    currentTF = tf;
+    document.querySelectorAll('#tf-tabs .pill').forEach(t => t.classList.remove('active'));
+    document.getElementById(`tf-${tf}`).classList.add('active');
+    render();
+}
+
+function render() {
+    destroyAll();
+    const sv = document.getElementById('single-coin-view');
+    const av = document.getElementById('all-coins-view');
+    if (currentCoin) {
+        sv.className = 'visible'; av.className = '';
+        renderSingle(currentCoin);
+    } else {
+        sv.className = ''; av.className = 'visible';
+        renderAll();
+    }
+}
+
+/* ==================================================================
+   RENDER: SINGLE COIN
+   ================================================================== */
+function renderSingle(coin) {
+    const d = DATA.coins[coin];
+    if (!d) return;
+    const s = d.summary;
+    const hasLabels = !!s;
+
+    // Summary cards
+    const cardsEl = document.getElementById('summary-cards');
+    if (hasLabels) {
+        cardsEl.innerHTML = `
+            <div class="stat"><div class="stat-label">Total Rows</div>
+                <div class="stat-value">${s.total.toLocaleString()}</div>
+                <div class="stat-sub">${s.date_range[0]} → ${s.date_range[1]}</div></div>
+            <div class="stat"><div class="stat-label">BUY (1)</div>
+                <div class="stat-value buy">${s.pct_buy}%</div>
+                <div class="stat-sub">${s.n_buy.toLocaleString()} signals</div></div>
+            <div class="stat"><div class="stat-label">HOLD (0)</div>
+                <div class="stat-value hold">${(100 - s.pct_buy).toFixed(1)}%</div>
+                <div class="stat-sub">${s.n_hold.toLocaleString()} signals</div></div>
+            <div class="stat"><div class="stat-label">Avg Exit BUY</div>
+                <div class="stat-value">${s.avg_candles_to_exit_buy}</div>
+                <div class="stat-sub">candles (~${(s.avg_candles_to_exit_buy*4).toFixed(0)}h)</div></div>
+            <div class="stat"><div class="stat-label">Avg ATR₁₄</div>
+                <div class="stat-value">${s.avg_atr}</div>
+                <div class="stat-sub">barrier base</div></div>
+        `;
+    } else {
+        cardsEl.innerHTML = '<div class="stat"><div class="stat-label">Info</div><div class="stat-sub">No labeled data (4h only)</div></div>';
+    }
+
+    renderPriceChart(coin);
+    renderLabelChart(coin);
+    if (hasLabels) {
+        renderDonut(coin);
+        renderBarrier(coin);
+        renderRatio(coin);
+        renderExit(coin);
+    }
+}
+
+/* ==================================================================
+   PRICE CHART (selected timeframe)
+   ================================================================== */
+function renderPriceChart(coin) {
+    destroyChart('priceChart');
+    const d = DATA.coins[coin];
+    const tf = currentTF;
+    const tfData = d.timeframes && d.timeframes[tf];
+
+    document.getElementById('price-tf-label').textContent = `· ${tf}`;
+
+    if (!tfData) return;
+
+    const ctx = document.getElementById('priceChart').getContext('2d');
+    const labels = tfData.price_data.map(p => p.t);
+    const closes = tfData.price_data.map(p => p.c);
+
+    charts['priceChart'] = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels,
+            datasets: [{
+                label: `${coin} Close (${tf})`,
+                data: closes,
+                borderColor: '#111',
+                backgroundColor: 'rgba(0,0,0,0.02)',
+                borderWidth: 1.5,
+                fill: true,
+                pointRadius: 0,
+                tension: 0.1,
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            interaction: { mode: 'nearest', intersect: false },
+            scales: {
+                x: {
+                    ticks: { maxTicksLimit: 10, maxRotation: 0, callback(v) { return this.getLabelForValue(v)?.substring(0,10) || ''; } },
+                    grid: { display: false }
+                },
+                y: {
+                    grid: { color: '#f0f0f0' },
+                    ticks: { callback: v => '$' + v.toLocaleString() }
+                }
+            },
+            plugins: {
+                legend: { display: false },
+                zoom: ZOOM_OPTS,
+            }
+        }
+    });
+}
+
+/* ==================================================================
+   LABEL OVERLAY CHART (always 4h)
+   ================================================================== */
+function renderLabelChart(coin) {
+    destroyChart('labelChart');
+    const d = DATA.coins[coin];
+    const section = document.getElementById('label-overlay-section');
+
+    if (!d.labeled_overlay || !d.summary) {
+        section.style.display = 'none';
+        return;
+    }
+    section.style.display = '';
+
+    const ctx = document.getElementById('labelChart').getContext('2d');
+    const overlay = d.labeled_overlay;
+
+    const labels = overlay.map(p => p.t);
+    const closes = overlay.map(p => p.c);
+    const tpLine = overlay.map(p => p.tp);
+    const slLine = overlay.map(p => p.sl);
+
+    const buyPts = overlay.filter(p => p.label === 1);
+    const holdPts = overlay.filter(p => p.label === 0);
+
+    charts['labelChart'] = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels,
+            datasets: [
+                {
+                    label: 'Close Price',
+                    data: closes,
+                    borderColor: '#888',
+                    borderWidth: 1,
+                    fill: false, pointRadius: 0, tension: 0.1, order: 4,
+                },
+                {
+                    label: 'TP',
+                    data: tpLine,
+                    borderColor: 'rgba(22,163,74,0.3)',
+                    borderWidth: 1, borderDash: [3,3],
+                    fill: false, pointRadius: 0, tension: 0.1, order: 5,
+                },
+                {
+                    label: 'SL',
+                    data: slLine,
+                    borderColor: 'rgba(220,38,38,0.3)',
+                    borderWidth: 1, borderDash: [3,3],
+                    fill: false, pointRadius: 0, tension: 0.1, order: 5,
+                },
+                {
+                    label: 'BUY',
+                    data: buyPts.map(p => ({ x: p.t, y: p.c })),
+                    type: 'scatter',
+                    backgroundColor: 'rgba(22,163,74,0.7)',
+                    borderColor: 'rgba(22,163,74,1)',
+                    borderWidth: 1, pointRadius: 3.5, pointHoverRadius: 6,
+                    order: 1,
+                },
+                {
+                    label: 'HOLD',
+                    data: holdPts.map(p => ({ x: p.t, y: p.c })),
+                    type: 'scatter',
+                    backgroundColor: 'rgba(220,38,38,0.35)',
+                    borderColor: 'rgba(220,38,38,0.7)',
+                    borderWidth: 1, pointRadius: 2, pointHoverRadius: 5,
+                    order: 2,
+                },
+            ]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            interaction: { mode: 'nearest', intersect: false },
+            scales: {
+                x: {
+                    ticks: { maxTicksLimit: 10, maxRotation: 0, callback(v) { return this.getLabelForValue(v)?.substring(0,10) || ''; } },
+                    grid: { display: false }
+                },
+                y: {
+                    grid: { color: '#f0f0f0' },
+                    ticks: { callback: v => '$' + v.toLocaleString() }
+                }
+            },
+            plugins: {
+                legend: { position: 'top' },
+                zoom: ZOOM_OPTS,
+            }
+        }
+    });
+}
+
+/* ==================================================================
+   DONUT
+   ================================================================== */
+function renderDonut(coin) {
+    destroyChart('donutChart');
+    const s = DATA.coins[coin].summary;
+    const ctx = document.getElementById('donutChart').getContext('2d');
+
+    charts['donutChart'] = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+            labels: ['BUY (1)', 'HOLD (0)'],
+            datasets: [{
+                data: [s.n_buy, s.n_hold],
+                backgroundColor: ['rgba(22,163,74,0.75)', 'rgba(220,38,38,0.65)'],
+                borderColor: ['#16a34a', '#dc2626'],
+                borderWidth: 2, hoverOffset: 6,
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: true, cutout: '60%',
+            plugins: {
+                legend: { position: 'bottom' },
+                tooltip: { callbacks: {
+                    label: c => { const pct = ((c.parsed / (s.n_buy+s.n_hold))*100).toFixed(1); return `${c.label}: ${c.parsed.toLocaleString()} (${pct}%)`; }
+                }}
+            }
+        }
+    });
+}
+
+/* ==================================================================
+   BARRIER BREAKDOWN
+   ================================================================== */
+function renderBarrier(coin) {
+    destroyChart('barrierChart');
+    const s = DATA.coins[coin].summary;
+    const ctx = document.getElementById('barrierChart').getContext('2d');
+
+    charts['barrierChart'] = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: ['Upper (TP)', 'Lower (SL)', 'Time'],
+            datasets: [{
+                data: [s.upper_pct, s.lower_pct, s.time_pct],
+                backgroundColor: ['rgba(22,163,74,0.6)', 'rgba(220,38,38,0.6)', 'rgba(217,119,6,0.6)'],
+                borderColor: ['#16a34a', '#dc2626', '#d97706'],
+                borderWidth: 1.5, borderRadius: 4, barThickness: 28,
+            }]
+        },
+        options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: true,
+            scales: {
+                x: { max: 100, ticks: { callback: v => v + '%' }, grid: { color: '#f0f0f0' } },
+                y: { grid: { display: false } }
+            },
+            plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.parsed.x.toFixed(1) + '%' } } }
+        }
+    });
+}
+
+/* ==================================================================
+   ROLLING BUY RATIO
+   ================================================================== */
+function renderRatio(coin) {
+    destroyChart('ratioChart');
+    const d = DATA.coins[coin];
+    if (!d.label_over_time) return;
+    const ctx = document.getElementById('ratioChart').getContext('2d');
+
+    const grad = ctx.createLinearGradient(0, 0, 0, 260);
+    grad.addColorStop(0, 'rgba(22,163,74,0.12)');
+    grad.addColorStop(1, 'rgba(22,163,74,0)');
+
+    charts['ratioChart'] = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: d.label_over_time.map(p => p.t),
+            datasets: [{
+                label: 'BUY Ratio (rolling 50)',
+                data: d.label_over_time.map(p => p.ratio),
+                borderColor: '#16a34a',
+                backgroundColor: grad,
+                borderWidth: 1.5, fill: true, pointRadius: 0, tension: 0.3,
+            }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            scales: {
+                x: { ticks: { maxTicksLimit: 8, maxRotation: 0 }, grid: { display: false } },
+                y: { min: 0, max: 1, ticks: { callback: v => (v*100).toFixed(0)+'%' }, grid: { color: '#f0f0f0' } }
+            },
+            plugins: {
+                legend: { display: false },
+                zoom: ZOOM_OPTS,
+                annotation: {
+                    annotations: {
+                        ref: {
+                            type: 'line', yMin: 0.30, yMax: 0.30,
+                            borderColor: 'rgba(22,163,74,0.4)', borderWidth: 1.5, borderDash: [5,3],
+                            label: { display: true, content: '30%', position: 'end',
+                                backgroundColor: 'rgba(22,163,74,0.1)', color: '#16a34a',
+                                font: { size: 10, weight: '600' }, padding: 4, borderRadius: 3 }
+                        },
+                        zone: { type: 'box', yMin: 0.15, yMax: 0.35, backgroundColor: 'rgba(22,163,74,0.02)', borderWidth: 0 }
+                    }
+                }
+            }
+        }
+    });
+}
+
+/* ==================================================================
+   EXIT DISTRIBUTION
+   ================================================================== */
+function renderExit(coin) {
+    destroyChart('exitChart');
+    const d = DATA.coins[coin];
+    if (!d.exit_distribution) return;
+    const ctx = document.getElementById('exitChart').getContext('2d');
+    const dist = d.exit_distribution;
+    const max = DATA.parameters.max_hold;
+    const lbl = [], bd = [], hd = [];
+    for (let i = 1; i <= max; i++) { lbl.push(i); bd.push(dist.buy[i]||0); hd.push(dist.hold[i]||0); }
+
+    charts['exitChart'] = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: lbl,
+            datasets: [
+                { label: 'BUY', data: bd, backgroundColor: 'rgba(22,163,74,0.55)', borderColor: '#16a34a', borderWidth: 1, borderRadius: 3 },
+                { label: 'HOLD', data: hd, backgroundColor: 'rgba(220,38,38,0.4)', borderColor: '#dc2626', borderWidth: 1, borderRadius: 3 },
+            ]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            scales: {
+                x: { title: { display: true, text: 'Candles to Exit', color: '#999', font: { size: 11 } }, grid: { display: false } },
+                y: { title: { display: true, text: 'Count', color: '#999', font: { size: 11 } }, grid: { color: '#f0f0f0' } }
+            },
+            plugins: { legend: { position: 'top' } }
+        }
+    });
+}
+
+/* ==================================================================
+   ALL COINS VIEW
+   ================================================================== */
+function renderAll() {
+    const coins = Object.keys(DATA.coins).filter(c => DATA.coins[c].summary);
+
+    // BUY % comparison
+    destroyChart('allBuyChart');
+    const ctx1 = document.getElementById('allBuyChart').getContext('2d');
+    const pcts = coins.map(c => DATA.coins[c].summary.pct_buy);
+    const clrs = pcts.map(v => (v>=15&&v<=35) ? 'rgba(22,163,74,0.6)' : 'rgba(217,119,6,0.6)');
+    const brdrs = pcts.map(v => (v>=15&&v<=35) ? '#16a34a' : '#d97706');
+
+    charts['allBuyChart'] = new Chart(ctx1, {
+        type: 'bar',
+        data: {
+            labels: coins, datasets: [{
+                label: 'BUY %', data: pcts, backgroundColor: clrs,
+                borderColor: brdrs, borderWidth: 1.5, borderRadius: 4, barThickness: 32,
+            }]
+        },
+        options: {
+            indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            scales: {
+                x: { max: 50, ticks: { callback: v => v+'%' }, grid: { color: '#f0f0f0' } },
+                y: { grid: { display: false }, ticks: { font: { weight: '700' } } }
+            },
+            plugins: {
+                legend: { display: false },
+                annotation: { annotations: {
+                    lo: { type: 'line', xMin: 15, xMax: 15, borderColor: 'rgba(22,163,74,0.25)', borderWidth: 1, borderDash: [3,3] },
+                    hi: { type: 'line', xMin: 35, xMax: 35, borderColor: 'rgba(22,163,74,0.25)', borderWidth: 1, borderDash: [3,3] },
+                    zone: { type: 'box', xMin: 15, xMax: 35, backgroundColor: 'rgba(22,163,74,0.03)', borderWidth: 0 }
+                }}
+            }
+        }
+    });
+
+    // Barrier comparison
+    destroyChart('allBarrierChart');
+    const ctx2 = document.getElementById('allBarrierChart').getContext('2d');
+    charts['allBarrierChart'] = new Chart(ctx2, {
+        type: 'bar',
+        data: {
+            labels: coins,
+            datasets: [
+                { label: 'Upper', data: coins.map(c => DATA.coins[c].summary.upper_pct), backgroundColor: 'rgba(22,163,74,0.5)', borderColor: '#16a34a', borderWidth: 1, borderRadius: 3 },
+                { label: 'Lower', data: coins.map(c => DATA.coins[c].summary.lower_pct), backgroundColor: 'rgba(220,38,38,0.5)', borderColor: '#dc2626', borderWidth: 1, borderRadius: 3 },
+                { label: 'Time',  data: coins.map(c => DATA.coins[c].summary.time_pct),  backgroundColor: 'rgba(217,119,6,0.5)',  borderColor: '#d97706', borderWidth: 1, borderRadius: 3 },
+            ]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            scales: {
+                x: { grid: { display: false }, ticks: { font: { weight: '600' } } },
+                y: { ticks: { callback: v => v+'%' }, grid: { color: '#f0f0f0' } }
+            },
+            plugins: { legend: { position: 'top' } }
+        }
+    });
+
+    // Table
+    const tbody = document.getElementById('comparison-tbody');
+    tbody.innerHTML = coins.map(c => {
+        const s = DATA.coins[c].summary;
+        return `<tr>
+            <td class="coin-name">${c}/USDT</td>
+            <td>${s.total.toLocaleString()}</td>
+            <td style="color:var(--buy)">${s.n_buy.toLocaleString()}</td>
+            <td style="color:var(--hold)">${s.n_hold.toLocaleString()}</td>
+            <td style="color:${(s.pct_buy>=15&&s.pct_buy<=35)?'var(--buy)':'var(--time-barrier)'}">${s.pct_buy}%</td>
+            <td>${s.upper_pct}%</td><td>${s.lower_pct}%</td><td>${s.time_pct}%</td>
+            <td>${s.avg_candles_to_exit_buy} (${(s.avg_candles_to_exit_buy*4).toFixed(0)}h)</td>
+            <td>${s.avg_candles_to_exit_hold} (${(s.avg_candles_to_exit_hold*4).toFixed(0)}h)</td>
+            <td style="font-size:10px">${s.date_range[0]} → ${s.date_range[1]}</td>
+        </tr>`;
+    }).join('');
+}
+
+/* ==================================================================
+   BOOT
+   ================================================================== */
+loadData();
+</script>
+</body>
+</html>

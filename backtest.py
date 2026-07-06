@@ -71,7 +71,7 @@ import pandas as pd
 # Import modul proyek
 from features import load_features, FEATURES_DIR
 from get_data import load_coin_data
-from indicators import calculate_atr, calculate_swing_low
+from indicators import calculate_atr, calculate_swing_low, calculate_sma, calculate_choppiness_index
 from train_entry import load_entry_model
 
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -104,19 +104,18 @@ MAX_CAPITAL_EXPOSURE_PCT = 0.60  # Maks 60% modal terikat di posisi terbuka
 # DEPRECATED: SL_MULT = 1.0 → Digantikan oleh formula adaptif.
 # Alasan: SL kaku 1.0×ATR terlalu sempit — 57.9% SL hits terjadi
 # dalam ≤3 candle. Formula baru menggunakan swing low sebagai anchor.
-SL_ATR_FLOOR   = 1.5    # Minimum SL distance = 1.5× ATR
-SL_ATR_CAP     = 3.0    # Maksimum SL distance = 3.0× ATR
+SL_ATR_FLOOR   = 1.0    # Minimum SL distance = 1.0× ATR
+SL_ATR_CAP     = 2.5    # Maksimum SL distance = 2.5× ATR
 SL_BUFFER_PCT  = 0.001  # 0.1% buffer di bawah swing low
 SWING_LOOKBACK = 5      # Lookback candle untuk swing low
 
 # --- Layer 1 Hard Filters ---
 REQUIRE_MACRO_BULLISH = True   # Wajib ON: terbukti memotong DD dari -33.6% → -14.5%
-MAX_CHOPPINESS        = 100.0  # Nonaktif (100 = tidak memblokir)
+MAX_CHOPPINESS        = 50.0   # Blok trade jika market ranging
 
 # --- Exit Parameters ---
-TP_MULT         = 2.0       # TP dinamis: Entry + (2.0 * ATR)
+TP_MULT         = 3.5       # TP dinamis: Entry + (3.5 * ATR)
 MAX_HOLD        = 20        # Maksimum hold time (candle)
-MAX_CHOPPINESS  = 100.0     # Maksimum chop index (dinonaktifkan by default)
 
 
 # ============================================================================
@@ -222,6 +221,10 @@ def load_backtest_data(
     # Hitung ATR-14 pada raw data
     atr_series = calculate_atr(df_raw, period=14)
     df_raw["atr_14"] = atr_series
+
+    # Hitung raw macro dan chop
+    df_raw["sma_200"] = calculate_sma(df_raw, period=200)
+    df_raw["choppiness"] = calculate_choppiness_index(df_raw)
 
     return {
         "X_test":    X_test,
@@ -376,8 +379,8 @@ def simulate_trading(
         if raw_idx in raw_idx_to_test_pos:
             test_pos = raw_idx_to_test_pos[raw_idx]
             proba = predictions[test_pos] if test_pos < len(predictions) else 0.0
-            is_bull = macro_flags[test_pos] if macro_flags is not None and test_pos < len(macro_flags) else 1
-            chop_val = choppiness_flags[test_pos] if choppiness_flags is not None and test_pos < len(choppiness_flags) else 0.0
+            is_bull = macro_flags[raw_idx] if macro_flags is not None and raw_idx < len(macro_flags) else 1
+            chop_val = choppiness_flags[raw_idx] if choppiness_flags is not None and raw_idx < len(choppiness_flags) else 0.0
         else:
             proba = 0.0
             is_bull = 0
@@ -1014,8 +1017,8 @@ def run_backtest_single(
                           np.int64(pd.Timestamp(t).value))
             test_indices.append(int(np.argmin(diffs)))
 
-    macro_flags = X_test["is_macro_bullish"].values if "is_macro_bullish" in X_test.columns else None
-    choppiness_flags = X_test["choppiness"].values if "choppiness" in X_test.columns else None
+    macro_flags = (df_raw["close"] > df_raw["sma_200"]).astype(int).values
+    choppiness_flags = df_raw["choppiness"].values
 
     trades, equity_curve, sim_metrics = simulate_trading(
         predictions=y_proba,
