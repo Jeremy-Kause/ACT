@@ -1,6 +1,7 @@
 import torch
 import pandas as pd
 import numpy as np
+from torch.utils.data import DataLoader
 from dl_model import CryptoLSTM
 from dl_data import CryptoSequenceDataset
 
@@ -23,16 +24,17 @@ def predict_dl(df: pd.DataFrame, model_path: str, window_size: int = 60) -> np.n
     df_temp['target'] = 0.0 
     
     dataset = CryptoSequenceDataset(df_temp, window_size)
+    loader = DataLoader(dataset, batch_size=256, shuffle=False)
     
     with torch.no_grad():
-        for i in range(len(dataset)):
-            X, _ = dataset[i]
-            # Add batch dimension
-            X = X.unsqueeze(0).to(device)
+        idx = window_size - 1
+        for X, _ in loader:
+            X = X.to(device)
             logit = model(X)
-            # Apply sigmoid to get probability
-            prob = torch.sigmoid(logit).item()
-            # The prediction corresponds to the end of the window
-            probs[i + window_size - 1] = prob
+            # Apply sigmoid and flatten to 1D array
+            prob = torch.sigmoid(logit).view(-1).cpu().numpy()
+            batch_size = len(prob)
+            probs[idx:idx + batch_size] = prob
+            idx += batch_size
             
     return probs
