@@ -19,20 +19,25 @@ class CryptoSequenceDataset(Dataset):
         # Extract window
         window = self.features[idx:idx + self.window_size].copy()
         
-        # Normalize window relative to its first candle's close price (index 3)
+        # Normalize OHLC (indices 0-3) relative to the first candle's close price (index 3)
         base_price = window[0, 3] if window[0, 3] != 0 else 1.0
-        window = window / base_price
+        window[:, :4] = window[:, :4] / base_price
         
-        target = self.targets[idx + self.window_size - 1]
+        # Normalize volume (index 4) separately
+        base_volume = window[0, 4] if window[0, 4] != 0 else 1.0
+        window[:, 4] = window[:, 4] / base_volume
+        
+        target = self.targets[idx + self.window_size]
         
         return torch.tensor(window, dtype=torch.float32), torch.tensor([target], dtype=torch.float32)
 
 def create_dl_dataloaders(df, window_size=60, batch_size=32, train_split=0.8):
     dataset = CryptoSequenceDataset(df, window_size)
     train_size = int(len(dataset) * train_split)
-    val_size = len(dataset) - train_size
     
-    train_ds, val_ds = torch.utils.data.random_split(dataset, [train_size, val_size])
+    indices = list(range(len(dataset)))
+    train_ds = torch.utils.data.Subset(dataset, indices[:train_size])
+    val_ds = torch.utils.data.Subset(dataset, indices[train_size:])
     
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
