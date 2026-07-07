@@ -9,8 +9,19 @@ def train_dl_model(df, epochs=10, batch_size=32, lr=1e-3, model_save_path="model
     
     train_loader, val_loader = create_dl_dataloaders(df, batch_size=batch_size)
     
+    # Calculate pos_weight from training set to handle class imbalance
+    # Subset dataset indices
+    indices = train_loader.dataset.indices
+    train_targets = train_loader.dataset.dataset.targets[indices]
+    num_pos = (train_targets == 1).sum()
+    num_neg = (train_targets == 0).sum()
+    
+    spw = num_neg / num_pos if num_pos > 0 else 1.0
+    pos_weight = torch.tensor([spw], dtype=torch.float32).to(device)
+    print(f"  ⚖️ scale_pos_weight (pos_weight): {spw:.4f}")
+    
     model = CryptoLSTM().to(device)
-    criterion = nn.BCEWithLogitsLoss()
+    criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     optimizer = optim.AdamW(model.parameters(), lr=lr)
     
     best_val_loss = float('inf')

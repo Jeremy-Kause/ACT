@@ -8,9 +8,9 @@ Tujuan : Simulasi trading offline menggunakan model entry yang sudah di-train.
 
 Arsitektur Simulasi:
     ┌─────────────────────────────────────────────────────────────────┐
-    │  Layer 1: Market Regime Filter  → (belum aktif, Phase 2)      │
-    │  Layer 2: Entry Signal Model    → model.predict_proba()       │
-    │  Layer 3: Exit Management       → ATR-based SL/TP + Timeout   │
+    │  Layer 1: Market Regime Filter  → (belum aktif, Phase 2)        │
+    │  Layer 2: Entry Signal Model    → model.predict_proba()         │
+    │  Layer 3: Exit Management       → ATR-based SL/TP + Timeout     │
     └─────────────────────────────────────────────────────────────────┘
 
     Untuk setiap candle di test period:
