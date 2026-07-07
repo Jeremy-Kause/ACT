@@ -89,21 +89,21 @@ REPORT_DIR = Path("reports/training")
 # Hasil tuning pertama menunjukkan Train F1=0.93 vs Val F1=0.32 → overfitting berat
 # Solusi: max_depth sangat dangkal, regularization kuat, early stopping aktif
 DEFAULT_PARAMS = {
-    "n_estimators":      500,          # Banyak trees, tapi early stopping akan potong
-    "max_depth":         3,            # SANGAT dangkal → anti-overfit
-    "learning_rate":     0.02,         # Sangat lambat → generalisasi lebih baik
-    "subsample":         0.6,          # 60% data per tree → lebih stochastic
-    "colsample_bytree":  0.6,          # 60% fitur per tree → diversitas tree
-    "min_child_weight":  20,           # Min 20 samples per leaf → anti-noise
-    "gamma":             1.0,          # Loss reduction tinggi → hanya split bermakna
-    "reg_alpha":         1.0,          # L1 regularization kuat → sparsity
-    "reg_lambda":        5.0,          # L2 regularization kuat → shrinkage
-    "max_delta_step":    1,            # Batas step size → stabilitas pada imbalanced
+    "n_estimators":      300,          # Kurangi tree
+    "max_depth":         2,            # Sangat dangkal (stump-like) karena dl_vision_score sangat kuat
+    "learning_rate":     0.01,         # Sangat lambat
+    "subsample":         0.5,          # Hanya 50% data per tree
+    "colsample_bytree":  0.4,          # Hanya 40% fitur per tree (memaksa model melihat indikator lain)
+    "min_child_weight":  50,           # Min 50 samples per leaf -> ultra konservatif
+    "gamma":             3.0,          # Loss reduction sangat tinggi
+    "reg_alpha":         3.0,          # L1 regularization sangat kuat
+    "reg_lambda":        10.0,         # L2 regularization sangat kuat
+    "max_delta_step":    2,            
     "objective":         "binary:logistic",
     "eval_metric":       "logloss",
     "random_state":      42,
     "verbosity":         0,
-    "early_stopping_rounds": 50,       # Stop jika val loss tidak improve 50 round
+    "early_stopping_rounds": 30,       
 }
 
 # --- Optuna Search Space ---

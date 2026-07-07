@@ -84,6 +84,9 @@ SELECTED_FEATURES = [
     # --- STATISTICAL ---
     "zscore_20",        # Z-Score 20 periode — mean reversion signal
 
+    # --- DEEP LEARNING (META-FEATURE) ---
+    "dl_vision_score",  # PyTorch Spatial MTF Prediction (0.0 - 1.0)
+
     # "candle_body_ratio" → DROPPED: SHAP=0.0004 (irrelevant for 4H swing)
     # "bullish_divergence" → DROPPED: SHAP=0.0000 (zero contribution)
 ]
@@ -165,11 +168,28 @@ def build_feature_dataframe(coin: str) -> pd.DataFrame:
     # (labeled data sudah punya kolom OHLCV asli)
     df_ind = calculate_all_indicators(df)
 
-    # Gabungkan label kembali (calculate_all_indicators memakai df asli)
     for col in ["label", "atr_14", "tp_price", "sl_price",
                 "barrier_touched", "candles_to_exit"]:
         if col in df.columns and col not in df_ind.columns:
             df_ind[col] = df[col].values
+
+    # 🟢 MTF TAHAP 2: Inject DL Vision Score
+    dl_score_path = Path("data/features/dl_scores.csv")
+    if dl_score_path.exists():
+        df_dl = pd.read_csv(dl_score_path, parse_dates=['open_time'])
+        # Filter for this specific coin
+        df_dl_coin = df_dl[df_dl['coin'] == coin][['open_time', 'dl_vision_score']]
+        # Convert open_time back to tz-aware to match df_ind
+        df_dl_coin['open_time'] = pd.to_datetime(df_dl_coin['open_time'], utc=True)
+        
+        # Merge by open_time
+        df_ind = pd.merge(df_ind, df_dl_coin, on='open_time', how='left')
+        
+        # Fill missing scores with 0.0 (or we could use mean, but 0.0 assumes no strong buy signal)
+        df_ind['dl_vision_score'] = df_ind['dl_vision_score'].fillna(0.0)
+    else:
+        print(f"  ⚠ Peringatan: dl_scores.csv belum dibuat. Menambahkan nilai 0.0")
+        df_ind['dl_vision_score'] = 0.0
 
     return df_ind
 
