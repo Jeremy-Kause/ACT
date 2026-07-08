@@ -20,6 +20,7 @@ from sklearn.preprocessing import RobustScaler
 
 # Import modul proyek
 from src.core.indicators import calculate_all_indicators, calculate_ema, calculate_adx
+from src.core.smc_liquidity import calculate_smc_features
 from src.core.labeling import load_labeled_data
 from src.core.get_data import load_coin_data
 
@@ -74,17 +75,20 @@ SELECTED_FEATURES = [
     "percent_b",        # Posisi dalam Bollinger Band (0=lower, 1=upper)
 
     # --- VOLUME ---
-    "volume_ratio",     # Volume / Volume_SMA(20) — relative volume
+    "volume_ratio",     # Volume vs 20-SMA volume (spike detector)
 
-    # --- REGIME & MACRO ---
-    "choppiness",       # Choppiness index (Trending vs Ranging)
-    "macro_trend",      # Close / SMA200 (Jarak dari trend jangka panjang)
-    "volatility_regime",# ATR / SMA(ATR, 100) (Relatif terhadap historis)
+    # --- NOISE / MARKET REGIME ---
+    "choppiness",       # Choppiness Index 14 (Trending vs Ranging)
+    "macro_trend",      # 1=Uptrend 1D, 0=Downtrend 1D
+    "volatility_regime",# 1=High vol, 0=Low vol (ATR based)
+    "zscore_20",        # Jarak ke VWAP/Mean (Reversion probability)
 
-    # --- STATISTICAL ---
-    "zscore_20",        # Z-Score 20 periode — mean reversion signal
-
-    # DEEP LEARNING (META-FEATURE) di-inject secara dinamis jika tidak --no-dl
+    # --- SMART MONEY CONCEPTS (LIQUIDITY & FVG) ---
+    "sweep_low",        # Deteksi jarum bawah yang menyapu likuiditas
+    "sweep_high",       # Deteksi jarum atas yang menyapu likuiditas
+    "bullish_fvg",      # Gap kosong indikasi institusi beli
+    "bearish_fvg",      # Gap kosong indikasi institusi jual
+    "discount_premium", # 0=Diskon (Murah), 1=Premium (Mahal)
 ]
 
 # Kolom yang TIDAK dipakai sebagai fitur (alasan di komentar)
@@ -163,6 +167,10 @@ def build_feature_dataframe(coin: str, use_dl: bool = True) -> pd.DataFrame:
     # Hitung semua indikator 4h dari raw OHLCV
     # (labeled data sudah punya kolom OHLCV asli)
     df_ind = calculate_all_indicators(df)
+    
+    # Hitung Smart Money Concepts (SMC) & Likuiditas
+    df_smc = calculate_smc_features(df)
+    df_ind = pd.concat([df_ind, df_smc], axis=1)
 
     for col in ["label", "atr_14", "tp_price", "sl_price",
                 "barrier_touched", "candles_to_exit"]:
