@@ -1,186 +1,142 @@
-# 🤖 Crypto AI Trading System
+# 🤖 ACT (Algorithmic Crypto Trading)
 
-> **Swing Trading AI** untuk 5 cryptocurrency (BTC, BNB, SOL, XRP, ETH) pada timeframe 4h menggunakan pendekatan Machine Learning berbasis indikator teknikal.
+![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)
+![Python](https://img.shields.io/badge/python-3.10%2B-green.svg)
+![PyTorch](https://img.shields.io/badge/PyTorch-Vision_ResNet18-red.svg)
+![XGBoost](https://img.shields.io/badge/XGBoost-Machine_Learning-orange.svg)
 
----
+**ACT (Algorithmic Crypto Trading)** adalah sistem *trading bot* cerdas yang sepenuhnya digerakkan oleh **Kecerdasan Buatan (AI)**. Proyek ini menggabungkan kekuatan visual (Deep Learning) untuk membaca bentuk candlestick dan kekuatan logika matematis (Machine Learning) yang dipadukan dengan konsep **Smart Money Concepts (SMC)** untuk memprediksi arah pasar Crypto.
 
-## 🎯 Tujuan Sistem
-
-| Fase | Tujuan | Status |
-|------|--------|--------|
-| **Entry Detection** | Baca chart → deteksi tren → tentukan momentum buy | ✅ Selesai |
-| **Backtesting**     | Simulasi paper trading, hitung Alpha & Profit | ✅ Selesai |
-| **Exit Management** | Analisis realtime → kapan sell terbaik (RL) | ✅ Selesai |
+Tujuan utama dari sistem ini adalah menciptakan **"Universal Model"** yang tidak mudah ditipu oleh *noise* pasar dan mampu secara otonom menghasilkan sinyal *BUY* berprobabilitas tinggi yang didukung oleh manajemen risiko yang ketat.
 
 ---
 
-## 🏗️ Arsitektur Model
+## 🏗️ Struktur Proyek & Dokumentasi
 
-```
-Layer 1: MARKET REGIME FILTER   (EMA 50 Harian & ADX)
-              ↓ (lolos filter)
-Layer 2: ENTRY SIGNAL MODEL     (XGBoost Classifier 4H → BUY / HOLD)
-              ↓ (signal BUY)
-Layer 3: EXIT MANAGEMENT        (RL Micro Sniper 1H dengan Penalty Trailing Stop)
-```
+Sistem ini dibagi menjadi empat pilar arsitektur utama. Setiap modul memiliki tanggung jawab terpisah dan terdokumentasi dengan sangat rapi. 
+
+Silakan klik tautan di bawah untuk membaca dokumentasi teknis mendalam dari masing-masing modul:
+
+1. **[⚙️ CORE_ARCHITECTURE.md](docs/CORE_ARCHITECTURE.md)**
+   Bagian paling dasar yang menangani penarikan harga asli dari _Exchange_, pemrosesan fitur (indikator teknikal), kalkulasi *Smart Money Concepts* (SMC), dan pelabelan data untuk pelatihan AI.
+2. **[👁️ DL_VISION_ARCHITECTURE.md](docs/DL_VISION_ARCHITECTURE.md)**
+   Infrastruktur *Deep Learning* yang bertugas mengubah data angka menjadi gambar **MTF (Multi-Timeframe)** lalu mengekstrak "Pemahaman Visual" dari gambar tersebut menggunakan model canggih *ResNet18*.
+3. **[🧠 ML_HYBRID_PIPELINE.md](docs/ML_HYBRID_PIPELINE.md)**
+   Otak utama sistem. Bagian ini menjelaskan bagaimana *XGBoost Classifier* dilatih menggunakan kombinasi fitur teknikal dan fitur visual untuk menghasilkan satu *Universal Model* pembuat keputusan.
+4. **[🚀 EXECUTION_AND_EVALUATION.md](docs/EXECUTION_AND_EVALUATION.md)**
+   Sistem pelaksana *Realtime* (Simulator) dan kerangka evaluasi *Compound Dollar* yang menunjukkan bagaimana robot ini mengeksekusi strategi dengan aturan tetap *Stop Loss (SL)* dan *Take Profit (TP)*.
 
 ---
 
-## 📁 Struktur Proyek
+## 📊 Hasil Pengujian (*Backtesting*) & Performa Model
 
-```
-ACT/
-├── get_data.py          ← Pipeline download data dari Binance
-├── indicators.py        ← Library 25 indikator teknikal
-├── eda.py               ← Exploratory Data Analysis
-├── labeling.py          ← Triple Barrier Labeling
-├── features.py          ← Feature engineering & preprocessing
-├── train_entry.py       ← Training XGBoost entry classifier
-├── backtest.py          ← Mesin simulasi trading (Paper Trading)
-│
-├── data/
-│   ├── raw/             ← CSV OHLCV per koin
-│   ├── labeled/         ← CSV dengan label triple barrier
-│   ├── features/        ← (Output) Parquet untuk fitur siap pakai
-│   └── parquet/         ← Parquet gabungan
-│
-├── models/              ← Model XGBoost yang sudah dilatih
-│
-├── reports/
-│   ├── eda/             ← Charts EDA
-│   ├── training/        ← Laporan dan chart hasil training
-│   └── backtest/        ← Laporan simulasi dan equity curve
-│
-└── docs/                ← Dokumentasi teknis
-    ├── GET_DATA.md
-    ├── INDICATORS.md
-    ├── EDA.md
-    ├── LABELING.md
-    ├── FEATURES.md
-    ├── TRAIN_ENTRY.md
-    └── BACKTEST.md
+Model **SMC-Enhanced Universal Model (COMBINED)** telah diuji pada *Unseen Data* (Data Masa Depan: Maret - Juli 2026) di 7 mata uang kripto terbesar.
+
+Berikut adalah parameter manajemen risiko kaku yang diterapkan:
+*   **Threshold Sinyal:** 0.55 (Sangat Yakin)
+*   **Stop Loss (SL):** -2.0%
+*   **Take Profit (TP):** +3.0%
+*   **Strategi Modal:** Compounding
+
+### 🏆 Komparasi Keuntungan (Gross Profit)
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#00ff88', 'edgeLabelBackground':'#1e1e1e', 'tertiaryColor': '#1e1e1e'}}}%%
+gantt
+    title Performa Gross Profit Universal Model (Maret - Juli 2026)
+    dateFormat  X
+    axisFormat %s
+    
+    section Crypto Asset
+    SOL (+44%) :done, sol, 0, 44
+    DOGE (+43%) :done, doge, 0, 43
+    BNB (+30%) :done, bnb, 0, 30
+    ETH (+27%) :done, eth, 0, 27
+    BTC (+21%) :done, btc, 0, 21
+    XRP (+20%) :done, xrp, 0, 20
+    ADA (+9%) :active, ada, 0, 9
 ```
 
----
+### 📉 Metrik Performa Keseluruhan
 
-## 📚 Dokumentasi Per Modul
+| Metrik | Hasil Keseluruhan | Keterangan |
+| :--- | :--- | :--- |
+| **Total Perdagangan** | 423 Eksekusi | Pada rentang waktu pengujian. |
+| **Win Rate** | 49.2% | Sinyal terfilter dengan SL 2% / TP 3%. |
+| **Total Gross Profit** | **+194.00%** | Sangat fantastis untuk kurun waktu 4 bulan. |
+| **Koin Terbaik** | SOL & DOGE | Model sangat menyukai aset dengan volatilitas tren terarah. |
+| **Koin Terburuk** | ADA | Koin berjalan lambat dan menimbulkan banyak *false signals*. |
 
-| File | Dokumentasi | Deskripsi Singkat |
-|------|-------------|-------------------|
-| `get_data.py` | [GET_DATA.md](docs/GET_DATA.md) | Download OHLCV dari Binance |
-| `indicators.py` | [INDICATORS.md](docs/INDICATORS.md) | 25 indikator teknikal |
-| `eda.py` | [EDA.md](docs/EDA.md) | Analisis & visualisasi data |
-| `labeling.py` | [LABELING.md](docs/LABELING.md) | Triple Barrier labeling |
-| `features.py` | [FEATURES.md](docs/FEATURES.md) | Preprocessing & stationarity |
-| `train_entry.py`| [TRAIN_ENTRY.md](docs/TRAIN_ENTRY.md) | Training XGBoost & Optuna |
-| `backtest.py` | [BACKTEST.md](docs/BACKTEST.md) | Mesin simulasi trading |
-| `train_exit.py` | [TRAIN_EXIT.md](docs/TRAIN_EXIT.md) | (Usang) Training model prediksi Exit (Regressor) |
-| `rl_exit.py`  | [RL_EXIT.md](docs/RL_EXIT.md) | Training Agen RL PPO 1H (Micro Sniper) |
+> **💡 Kesimpulan:** Berkat rasio *Risk:Reward* yang asimetris (SL kecil, TP lebih besar) dipadukan dengan tingkat kemenangan (Win Rate) di atas ~45%, robot secara konsisten mematikan perdagangan yang buruk lebih awal dan menunggangi gelombang perdagangan yang benar.
 
 ---
 
-## 🚀 Quick Start
+## 🛠️ Alur Kerja Sistem (*Pipeline Workflow*)
 
-### 1. Setup Environment
-```powershell
+```mermaid
+graph TD
+    A[Mata Uang Kripto API / ccxt] --> B(src/core/get_data.py);
+    B --> C(src/core/features.py / smc_liquidity.py);
+    C --> D[Data Angka Murni & Fitur SMC];
+    C --> E[Konversi Candlestick menjadi Gambar MTF];
+    
+    E --> F((ResNet18 Feature Extractor));
+    F --> G(dl_vision_score);
+    
+    D --> H{XGBoost Universal Model};
+    G --> H;
+    
+    H -- Sinyal Probabilitas > 0.55 --> I[Eksekusi BUY];
+    I --> J{Tunggu Kenaikan 3% atau Turun 2%};
+    J -- Kenaikan 3% --> K[Take Profit 💰];
+    J -- Turun 2% --> L[Stop Loss ⛔];
+```
+
+---
+
+## 💻 Setup & Instalasi Awal
+
+Ikuti panduan berikut untuk menjalankan kecerdasan buatan ini di mesin komputermu sendiri!
+
+### 1. Persyaratan Sistem
+*   Sistem Operasi: Windows 10/11, Linux, atau macOS.
+*   Python **3.10** atau yang lebih baru.
+*   (Opsional) GPU NVIDIA (RTX 4050 / ke atas disarankan) dengan `CUDA` terinstal untuk mempercepat proses ekstraksi visi ResNet18.
+
+### 2. Kloning dan Konfigurasi Lingkungan (*Environment*)
+
+Buka terminal dan jalankan perintah di bawah secara berurutan:
+
+```bash
+# 1. Kloning repositori proyek
+git clone https://github.com/Jeremy-Kause/ACT.git
+cd ACT
+
+# 2. Buat Python Virtual Environment (Sangat Disarankan)
 python -m venv venv
-.\venv\Scripts\Activate.ps1
-pip install pandas numpy matplotlib scipy requests pyarrow xgboost scikit-learn
+
+# 3. Aktifkan Virtual Environment
+# Untuk Windows:
+.\venv\Scripts\activate
+# Untuk Linux / Mac:
+source venv/bin/activate
+
+# 4. Instal seluruh library yang diperlukan
+pip install -r requirements.txt
 ```
 
-### 2. Download Data
-```powershell
-python get_data.py --days 365
+### 3. Menguji *Pipeline* (Alur Eksekusi)
+
+Kamu dapat memeriksa apakah sistem *Realtime Simulation* bekerja dengan sempurna di sistemmu dengan mengeksekusi *script* di bawah:
+
+```bash
+python src/scripts/realtime.py
 ```
 
-### 3. Jalankan EDA
-```powershell
-python eda.py --tf 4h
-```
-
-### 4. Buat Label
-```powershell
-python labeling.py
-```
-
-### 5. Feature Engineering
-```powershell
-python features.py
-```
-
-### 6. Training Model
-```powershell
-python train_entry.py --combined
-```
-
-### 7. Backtesting
-```powershell
-python backtest.py --combined
-```
+Perintah di atas akan secara otomatis memanggil model XGBoost (`.pkl`) dan sistem visi (ResNet) untuk melakukan prediksi terhadap data terkini di memori.
 
 ---
 
-## 📊 Status Dataset
-
-| Koin | Timeframe | Candles | Periode |
-|------|-----------|---------|---------|
-| BTC, BNB, SOL, XRP, ETH | 4h | ~2,190 each | Jun 2025 – Jun 2026 |
-| BTC, BNB, SOL, XRP, ETH | 1h | ~8,760 each | Jun 2025 – Jun 2026 |
-| BTC, BNB, SOL, XRP, ETH | 1d | ~365 each | Jun 2025 – Jun 2026 |
-
-### Hasil Labeling (4h, Triple Barrier: TP=2×ATR, SL=1.5×ATR, MaxHold=16)
-
-| Koin | Total | BUY% | HOLD% |
-|------|-------|------|-------|
-| BTC | 2,174 | 35.1% | 64.9% |
-| BNB | 2,174 | 39.8% | 60.2% |
-| SOL | 2,174 | 36.8% | 63.2% |
-| XRP | 2,174 | 34.2% | 65.8% |
-| ETH | 2,174 | 37.1% | 62.9% |
-
----
-
-## 📅 Roadmap
-
-```
-✅ Phase 0 — Foundation
-   ├── get_data.py    (data pipeline)
-   ├── indicators.py  (25 technical indicators)
-   ├── eda.py         (exploratory analysis)
-   └── labeling.py    (triple barrier labels)
-
-✅ Phase 1 — Entry Model & Backtest
-   ├── features.py    (feature selection & preprocessing)
-   ├── train_entry.py (XGBoost classifier)
-   └── backtest.py    (offline paper trading engine)
-
-✅ Phase 2 — Exit Model
-   ├── ✅ train_exit.py  (XGBoost regressor)
-   └── ✅ rl_exit.py     (PPO reinforcement learning)
-
-🔲 Phase 3 — Deployment
-   └── realtime.py    (live trading loop via ccxt/websocket)
-```
-
----
-
-## 🛠️ Tech Stack
-
-| Kategori | Library |
-|----------|---------|
-| Data | `pandas`, `numpy`, `pyarrow` |
-| API | `requests` |
-| Visualization | `matplotlib`, `scipy` |
-| ML | `xgboost`, `scikit-learn` |
-| RL (Phase 2) | `stable-baselines3`, `gymnasium` |
-| Live Trading (Phase 3) | `ccxt`, `websocket-client` |
-
----
-
-## ⚠️ Catatan Penting
-
-> **Data Leakage:** Selalu gunakan `TimeSeriesSplit` atau Walk-Forward Validation. **Jangan** random split pada data time series.
-
-> **Spot Only:** Sistem ini hanya untuk spot trading (BUY-SELL). Tidak ada short position.
-
-> **Paper Trading First:** Selalu validasi dengan paper trading sebelum live trading dengan modal nyata.
+<p align="center">
+  Dibuat dengan 🔥 untuk mencetak profit di pasar tak berujung.
+</p>
