@@ -33,10 +33,13 @@ Silakan klik tautan di bawah untuk membaca dokumentasi teknis mendalam dari masi
 Model **SMC-Enhanced Universal Model (COMBINED)** telah diuji pada *Unseen Data* (Data Masa Depan: Maret - Juli 2026) di 7 mata uang kripto terbesar.
 
 Berikut adalah parameter manajemen risiko kaku yang diterapkan:
-*   **Threshold Sinyal:** 0.55 (Sangat Yakin)
-*   **Stop Loss (SL):** -2.0%
-*   **Take Profit (TP):** +3.0%
-*   **Strategi Modal:** Compounding
+
+| Parameter Manajemen Risiko | Nilai | Keterangan |
+| :--- | :--- | :--- |
+| **Threshold Sinyal** | 0.55 | Sangat Yakin |
+| **Stop Loss (SL)** | -2.0% | Batas Kerugian Maksimal |
+| **Take Profit (TP)** | +3.0% | Target Keuntungan |
+| **Strategi Modal** | Compounding | Akumulasi Saldo |
 
 ### Komparasi Keuntungan (Gross Profit)
 
@@ -99,9 +102,12 @@ graph TD
 Ikuti panduan berikut untuk menjalankan kecerdasan buatan ini di mesin komputermu sendiri!
 
 ### 1. Persyaratan Sistem
-*   Sistem Operasi: Windows 10/11, Linux, atau macOS.
-*   Python **3.10** atau yang lebih baru.
-*   (Opsional) GPU NVIDIA (RTX 4050 / ke atas disarankan) dengan `CUDA` terinstal untuk mempercepat proses ekstraksi visi ResNet18.
+
+| Kebutuhan Sistem | Spesifikasi Minimum / Saran |
+| :--- | :--- |
+| **Sistem Operasi** | Windows 10/11, Linux, atau macOS |
+| **Bahasa Pemrograman** | Python 3.10 atau yang lebih baru |
+| **Akselerasi (Opsional)** | GPU NVIDIA (Disarankan RTX 4050+) dengan `CUDA` |
 
 ### 2. Kloning dan Konfigurasi Lingkungan (*Environment*)
 
