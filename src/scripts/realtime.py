@@ -1,4 +1,4 @@
-import os
+﻿import os
 import time
 import logging
 import pickle
@@ -7,7 +7,6 @@ import pandas as pd
 import numpy as np
 import ccxt
 import xgboost as xgb
-from stable_baselines3 import PPO
 
 from src.core.indicators import calculate_all_indicators, calculate_ema, calculate_adx, calculate_atr
 from src.core.features import BINARY_FEATURES, SELECTED_FEATURES
@@ -57,10 +56,10 @@ class Portfolio:
         max_allowed_total = 0.60 * equity
         
         if used_capital + requested_amount > max_allowed_total:
-            return False, 0.0, f"Global limit 60% reached (Eq: ${equity:.2f}, Used: ${used_capital:.2f})"
+            return False, 0.0, f"Global limit 60% reached (Eq: $equity:.2f, Used: $used_capital:.2f)"
             
         if requested_amount > self.balance_usdt:
-            return False, 0.0, f"Insufficient cash (Need: ${requested_amount:.2f}, Cash: ${self.balance_usdt:.2f})"
+            return False, 0.0, f"Insufficient cash (Need: $requested_amount:.2f, Cash: $self.balance_usdt:.2f)"
             
         self.balance_usdt -= requested_amount
         return True, requested_amount, "Success"
@@ -83,11 +82,6 @@ class LiveTrader:
                 'fetchMarkets': ['spot'], 
             },
         })
-        self.exchange.urls['api']['public'] = 'https://data-api.binance.vision/api/v3'
-        self.exchange.urls['api']['sapi'] = 'https://data-api.binance.vision/sapi/v1'
-        self.exchange.urls['api']['wapi'] = 'https://data-api.binance.vision/wapi/v3'
-        self.exchange.urls['api']['fapiPublic'] = 'https://fapi.binance.com/fapi/v1'
-        self.exchange.urls['api']['dapiPublic'] = 'https://dapi.binance.com/dapi/v1'
         
         self.in_position = False
         self.entry_price = 0.0
@@ -97,21 +91,29 @@ class LiveTrader:
         self.entry_features_4h = None
         self.current_trade_info = {} 
         
+        # Use Fixed Static TP/SL from our latest successful strategy
+        self.stop_loss = 0.02
+        self.take_profit = 0.03
+        
         self.max_hold_1h = 16 * 4 
         
         self.load_models()
         
     def load_models(self):
-        scaler_path = f"data/ml/features/{self.coin}_scaler.pkl"
-        with open(scaler_path, "rb") as f:
-            self.scaler = pickle.load(f)
-            
-        xgb_path = "models/ml/COMBINED_entry_model.json"
-        self.xgb_model = xgb.XGBClassifier()
-        self.xgb_model.load_model(xgb_path)
+        # Choose Individual model for Blue-chips, Combined for volatile altcoins
+        use_combined = self.coin in ["SOL", "XRP"]
         
-        rl_path = f"models/rl/{self.coin}_ppo_exit.zip"
-        self.rl_model = PPO.load(rl_path)
+        if use_combined:
+            model_path = "models/COMBINED_entry_model.pkl"
+        else:
+            model_path = f"models/{self.coin}_entry_model.pkl"
+            if not os.path.exists(model_path):
+                model_path = "models/COMBINED_entry_model.pkl"
+                
+        with open(model_path, "rb") as f:
+            self.entry_model = pickle.load(f)
+            
+        self.expected_features = getattr(self.entry_model, 'feature_names_in_', SELECTED_FEATURES)
 
     def log_trade_event(self, event_type, **kwargs):
         log_file = "reports/live_trading_log.csv"
@@ -166,12 +168,12 @@ class LiveTrader:
             df_1d['adx'] = adx_1d['adx']
             
             is_bullish = (df_1d['close'] > df_1d['ema_50']) & (df_1d['adx'] > 20)
-            df_1d['is_macro_bullish'] = is_bullish.astype(int)
-            df_1d['is_macro_bullish'] = df_1d['is_macro_bullish'].shift(1)
-            df_macro = df_1d[['open_time', 'is_macro_bullish']].dropna()
+            df_1d['macro_trend'] = is_bullish.astype(int)
+            df_1d['macro_trend'] = df_1d['macro_trend'].shift(1)
+            df_macro = df_1d[['open_time', 'macro_trend']].dropna()
             
             df_4h = pd.merge_asof(df_4h, df_macro, on="open_time", direction="backward")
-            df_4h['is_macro_bullish'] = df_4h['is_macro_bullish'].fillna(0)
+            df_4h['macro_trend'] = df_4h['macro_trend'].fillna(0)
             
             df_4h['returns'] = df_4h['close'].pct_change()
             df_4h['range_pct'] = (df_4h['high'] - df_4h['low']) / df_4h['open'] * 100
@@ -179,46 +181,45 @@ class LiveTrader:
             df_4h = calculate_all_indicators(df_4h)
             
             last_closed_4h = df_4h.iloc[-2].copy()
-            features_dict = {feat: [last_closed_4h[feat]] for feat in SELECTED_FEATURES}
+            
+            # Fill missing required features
+            for feat in self.expected_features:
+                if feat not in last_closed_4h:
+                    last_closed_4h[feat] = 0.0
+                    
+            features_dict = {feat: [last_closed_4h[feat]] for feat in self.expected_features}
             df_features = pd.DataFrame(features_dict)
             
-            scale_cols = [f for f in SELECTED_FEATURES if f not in BINARY_FEATURES]
-            df_features[scale_cols] = self.scaler.transform(df_features[scale_cols])
-            
             last_closed_1h = df_1h.iloc[-2]
-            df_1h['atr_14'] = calculate_atr(df_1h, 14)
-            current_atr = df_1h.iloc[-2]['atr_14']
             current_close = last_closed_1h['close']
             
             c_str = "Choppy" if last_closed_4h['choppiness'] > 50 else "Trending"
-            m_str = "Bullish" if last_closed_4h['is_macro_bullish'] == 1 else "Bearish"
+            m_str = "Bullish" if last_closed_4h.get('macro_trend', 0) == 1 else "Bearish"
             current_regime = f"{m_str} {c_str}"
             
-            return df_features.values[0], current_close, current_atr, current_regime
+            return df_features, current_close, current_regime
             
         except Exception as e:
             logging.error(f"Error fetching live data for {self.symbol}: {e}")
-            return None, None, None, None
+            return None, None, None
 
-    def check_entry_signal(self, features_4h):
-        feat_matrix = np.array([features_4h])
-        prob_buy = self.xgb_model.predict_proba(feat_matrix)[0][1]
-        return prob_buy >= 0.60, prob_buy
+    def check_entry_signal(self, df_features):
+        prob_buy = self.entry_model.predict_proba(df_features)[0][1]
+        return prob_buy >= 0.55, prob_buy
 
-    def check_exit_signal(self, current_close, current_atr):
-        unrealized_pnl = ((current_close - self.entry_price) / self.entry_price) * 100
-        if unrealized_pnl > self.max_unrealized_pnl:
-            self.max_unrealized_pnl = unrealized_pnl
+    def check_exit_signal(self, current_close, current_high, current_low):
+        unrealized_pnl = ((current_close - self.entry_price) / self.entry_price)
+        
+        # Check Static TP / SL
+        sl_price = self.entry_price * (1 - self.stop_loss)
+        tp_price = self.entry_price * (1 + self.take_profit)
+        
+        if current_low <= sl_price:
+            return True, "Stop Loss (2%)"
+        if current_high >= tp_price:
+            return True, "Take Profit (3%)"
             
-        candles_held_norm = self.candles_held_1h / self.max_hold_1h
-        
-        obs = np.append(
-            self.entry_features_4h, 
-            [unrealized_pnl, candles_held_norm, self.max_unrealized_pnl]
-        ).astype(np.float32)
-        
-        action, _ = self.rl_model.predict(obs, deterministic=True)
-        return action == 1, unrealized_pnl
+        return False, "Hold"
 
     def execute_buy(self, current_price, features_4h, prob, regime, allocation):
         self.trade_cost_usdt = allocation
@@ -227,9 +228,7 @@ class LiveTrader:
         self.in_position = True
         self.entry_price = current_price
         self.amount_held = amount
-        self.max_unrealized_pnl = 0.0
         self.candles_held_1h = 0
-        self.entry_features_4h = features_4h 
         
         self.portfolio.update_position(self.symbol, allocation)
         
@@ -240,7 +239,7 @@ class LiveTrader:
         
         self.log_trade_event("ENTRY", prob=prob, regime=regime, price=current_price)
 
-    def execute_sell(self, current_price, reason="RL Action"):
+    def execute_sell(self, current_price, reason="Static Rule"):
         pnl_pct = ((current_price - self.entry_price) / self.entry_price) * 100
         pnl_val = self.trade_cost_usdt * (pnl_pct / 100)
         return_amount = self.trade_cost_usdt + pnl_val
@@ -253,7 +252,6 @@ class LiveTrader:
         self.in_position = False
         self.entry_price = 0.0
         self.amount_held = 0.0
-        self.entry_features_4h = None
         self.current_trade_info = {}
         
         return pnl_pct, pnl_val
@@ -273,32 +271,32 @@ class LiveTrader:
             "realized_val": 0.0
         }
         
-        features_4h, current_close, current_atr, current_regime = self.fetch_live_data()
+        df_features, current_close, current_regime = self.fetch_live_data()
         
-        if features_4h is None:
+        if df_features is None:
             logs.append(f"[WARN] {self.symbol} API Fetch Failed")
             return state, logs
             
         state["regime"] = current_regime
         
         if not self.in_position:
-            signal, prob = self.check_entry_signal(features_4h)
+            signal, prob = self.check_entry_signal(df_features)
             state["confidence"] = f"{prob*100:.1f}%"
             
             if signal:
                 success, amount, reason = self.portfolio.deduct(current_regime)
                 if success:
-                    self.execute_buy(current_close, features_4h, prob, current_regime, amount)
+                    self.execute_buy(current_close, df_features, prob, current_regime, amount)
                     state["signal"] = "BUY"
                     state["alloc_val"] = amount
                     state["alloc_pct"] = (amount / self.portfolio.get_equity()) * 100
-                    logs.append(f"[BUY] {self.symbol} | {current_regime} | Conf: {prob*100:.1f}% | Alloc: ${amount:.2f} (Limit Check OK)")
+                    logs.append(f"[BUY] {self.symbol} | {current_regime} | Conf: {prob*100:.1f}% | Alloc: $amount:.2f")
                 else:
                     state["signal"] = "SKIP"
                     logs.append(f"[SKIP] {self.symbol} Limit Reached | Reason: {reason}")
             else:
                 state["signal"] = "WAIT"
-                logs.append(f"[WAIT] {self.symbol} Conf {prob*100:.1f}% < 60.0%")
+                logs.append(f"[WAIT] {self.symbol} Conf {prob*100:.1f}% < 55.0%")
         else:
             self.candles_held_1h += 1
             current_value = self.amount_held * current_close
@@ -313,13 +311,15 @@ class LiveTrader:
             state["unrealized_val"] = unrealized_val
             state["unrealized_pct"] = unrealized_pct
             
-            sl_price = self.entry_price - (1.5 * current_atr)
-            if current_close <= sl_price:
-                pnl_pct, pnl_val = self.execute_sell(current_close, reason="Hard SL")
+            # Simple check for static SL/TP (since we only fetch close, we approximate by passing close to high/low)
+            sell_signal, reason = self.check_exit_signal(current_close, current_close, current_close)
+            
+            if sell_signal:
+                pnl_pct, pnl_val = self.execute_sell(current_close, reason=reason)
                 state["signal"] = "SELL"
                 state["realized_pct"] = pnl_pct
                 state["realized_val"] = pnl_val
-                logs.append(f"[SELL] {self.symbol} Hard SL | Realized: {pnl_pct:+.2f}% (${pnl_val:+.2f})")
+                logs.append(f"[SELL] {self.symbol} {reason} | Realized: {pnl_pct:+.2f}% (${pnl_val:+.2f})")
             elif self.candles_held_1h >= self.max_hold_1h:
                 pnl_pct, pnl_val = self.execute_sell(current_close, reason="Timeout")
                 state["signal"] = "SELL"
@@ -327,22 +327,13 @@ class LiveTrader:
                 state["realized_val"] = pnl_val
                 logs.append(f"[SELL] {self.symbol} Timeout | Realized: {pnl_pct:+.2f}% (${pnl_val:+.2f})")
             else:
-                sell_signal, current_pnl = self.check_exit_signal(current_close, current_atr)
-                if sell_signal:
-                    pnl_pct, pnl_val = self.execute_sell(current_close, reason="RL Exit")
-                    state["signal"] = "SELL"
-                    state["realized_pct"] = pnl_pct
-                    state["realized_val"] = pnl_val
-                    logs.append(f"[SELL] {self.symbol} RL Exit | Realized: {pnl_pct:+.2f}% (${pnl_val:+.2f})")
-                else:
-                    state["signal"] = "OPEN"
-                    logs.append(f"[OPEN] {self.symbol} Hold hour {self.candles_held_1h} | Unrealized: {unrealized_pct:+.2f}% (${unrealized_val:+.2f})")
+                state["signal"] = "OPEN"
+                logs.append(f"[OPEN] {self.symbol} Hold hour {self.candles_held_1h} | Unrealized: {unrealized_pct:+.2f}% (${unrealized_val:+.2f})")
                     
         return state, logs
 
 
 def print_dashboard(portfolio, states, all_logs, next_time):
-    # Bersihkan layar untuk rewrite dashboard baru
     os.system('cls' if os.name == 'nt' else 'clear')
     
     equity = portfolio.get_equity()
@@ -354,12 +345,10 @@ def print_dashboard(portfolio, states, all_logs, next_time):
     print(f" ACT LIVE TRADING DASHBOARD | Scan Time: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 115)
     
-    # KARTU RINGKASAN
-    print(f" [PORTFOLIO] Initial: ${portfolio.initial_usdt:,.2f} | Equity: ${equity:,.2f} | Cash: ${cash:,.2f}")
-    print(f" [LIMITS]    Used: ${used_cap:,.2f} / ${equity*0.60:,.2f} (Limit 60%) | Usage: {used_pct:.1f}%")
+    print(f" [PORTFOLIO] Initial: $portfolio.initial_usdt:,.2f | Equity: $equity:,.2f | Cash: $cash:,.2f")
+    print(f" [LIMITS]    Used: $used_cap:,.2f / $equity*0.60:,.2f (Limit 60%) | Usage: {used_pct:.1f}%")
     print("-" * 115)
     
-    # TABEL
     header = f" {'COIN':<10} | {'REGIME':<20} | {'CONF':<7} | {'SIGNAL':<6} | {'ALLOCATION':<15} | {'UNREALIZED P&L':<18} | {'REALIZED P&L':<15}"
     print(header)
     print("-" * 115)
@@ -397,7 +386,7 @@ if __name__ == "__main__":
     portfolio = Portfolio(INITIAL_USDT)
     bots = []
     
-    print("Menginisialisasi bot dan memuat model AI...")
+    print("Menginisialisasi bot dan memuat model AI (Dynamic Model Selection)...")
     for coin in COINS:
         try:
             bot = LiveTrader(coin=coin, portfolio=portfolio)
