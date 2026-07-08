@@ -37,32 +37,28 @@ def extract_lstm_scores():
         df = load_coin_data(coin, "4h")
         df = df.sort_values("open_time").reset_index(drop=True)
         
-        features = df[['open', 'high', 'low', 'close', 'volume']].values
+        from src.dl.sequence.data import CryptoSequenceDataset
+        from torch.utils.data import DataLoader
+        
         times = df['open_time'].values
         
-        # We need window_size candles to make 1 prediction.
-        # The prediction for index i (where i >= 59) uses data from i-59 to i.
+        dataset = CryptoSequenceDataset(df, window_size=window_size)
+        loader = DataLoader(dataset, batch_size=256, shuffle=False)
         
-        for i in tqdm(range(window_size - 1, len(df)), desc=f"Ext {coin}"):
-            window = features[i - window_size + 1 : i + 1].copy()
-            
-            # Normalize OHLC relative to first candle's close
-            base_price = window[0, 3] if window[0, 3] != 0 else 1.0
-            window[:, :4] = window[:, :4] / base_price
-            
-            # Normalize volume
-            base_volume = window[0, 4] if window[0, 4] != 0 else 1.0
-            window[:, 4] = window[:, 4] / base_volume
-            
-            x_tensor = torch.tensor(window, dtype=torch.float32).unsqueeze(0).to(device)
-            
-            with torch.no_grad():
-                logits = model(x_tensor)
-                prob = torch.sigmoid(logits).item()
+        all_probs = []
+        with torch.no_grad():
+            for x_batch, _ in tqdm(loader, desc=f"Ext {coin}"):
+                x_batch = x_batch.to(device)
+                logits = model(x_batch)
+                probs = torch.sigmoid(logits).cpu().numpy().flatten()
+                all_probs.extend(probs)
                 
+        # The dataset prediction for index i maps to timestamp idx + window_size - 1
+        start_idx = window_size - 1
+        for i, prob in enumerate(all_probs):
             results.append({
                 "coin": coin,
-                "open_time": times[i],
+                "open_time": times[start_idx + i],
                 "lstm_score": prob
             })
             

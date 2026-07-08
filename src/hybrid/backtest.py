@@ -136,4 +136,11 @@ def run_hybrid_backtest(coin="BTC", threshold=0.70, sl_pct=0.02, tp_pct=0.04):
     print("="*50)
 
 if __name__ == "__main__":
-    run_hybrid_backtest("BTC", threshold=0.55)
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--coin", type=str, default="BTC")
+    parser.add_argument("--threshold", type=float, default=0.55)
+    parser.add_argument("--sl", type=float, default=0.02)
+    parser.add_argument("--tp", type=float, default=0.04)
+    args = parser.parse_args()
+    run_hybrid_backtest(args.coin, threshold=args.threshold, sl_pct=args.sl, tp_pct=args.tp)

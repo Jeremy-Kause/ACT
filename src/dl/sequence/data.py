@@ -6,26 +6,32 @@ import numpy as np
 class CryptoSequenceDataset(Dataset):
     def __init__(self, df: pd.DataFrame, window_size: int = 60):
         self.window_size = window_size
-        self.features = df[['open', 'high', 'low', 'close', 'volume']].values
-        self.targets = df['target'].values if 'target' in df.columns else np.zeros(len(df))
         
-        # Simple normalization: divide by the first row in the window
-        # For a robust approach, log returns could be used. Here we use relative scaling.
+        df = df.copy()
+        # Rekayasa Fitur: Log Returns (Stationary)
+        # Menghindari masalah skala harga yang berbeda (BTC $60k vs DOGE $0.1)
+        df['log_ret'] = np.log(df['close'] / df['close'].shift(1).replace(0, 1e-8))
+        df['high_ret'] = np.log(df['high'] / df['close'].shift(1).replace(0, 1e-8))
+        df['low_ret'] = np.log(df['low'] / df['close'].shift(1).replace(0, 1e-8))
+        df['vol_ret'] = np.log(df['volume'] / df['volume'].shift(1).replace(0, 1e-8))
+        
+        df = df.fillna(0)
+        
+        # Clipping & Scaling agar berada di rentang yang ramah untuk tanh/sigmoid di LSTM
+        # Maksimal pergerakan 4H yang wajar adalah 20%, jadi kita clip dan scale
+        df['log_ret'] = np.clip(df['log_ret'], -0.2, 0.2) * 5.0
+        df['high_ret'] = np.clip(df['high_ret'], -0.2, 0.2) * 5.0
+        df['low_ret'] = np.clip(df['low_ret'], -0.2, 0.2) * 5.0
+        df['vol_ret'] = np.clip(df['vol_ret'], -3.0, 3.0) / 3.0
+        
+        self.features = df[['log_ret', 'high_ret', 'low_ret', 'vol_ret']].values
+        self.targets = df['target'].values if 'target' in df.columns else np.zeros(len(df))
         
     def __len__(self):
         return len(self.features) - self.window_size + 1
         
     def __getitem__(self, idx):
-        # Extract window
         window = self.features[idx:idx + self.window_size].copy()
-        
-        # Normalize OHLC (indices 0-3) relative to the first candle's close price (index 3)
-        base_price = window[0, 3] if window[0, 3] != 0 else 1.0
-        window[:, :4] = window[:, :4] / base_price
-        
-        # Normalize volume (index 4) separately
-        base_volume = window[0, 4] if window[0, 4] != 0 else 1.0
-        window[:, 4] = window[:, 4] / base_volume
         
         target_idx = idx + self.window_size
         target = self.targets[target_idx] if target_idx < len(self.targets) else 0.0

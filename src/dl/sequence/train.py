@@ -56,6 +56,6 @@ def train_dl_model(df, epochs=10, batch_size=32, lr=1e-3, model_save_path="model
             # Create dir if not exists
             import os
             os.makedirs(os.path.dirname(model_save_path) if os.path.dirname(model_save_path) else '.', exist_ok=True)
-            torch.save({'state_dict': model.state_dict(), 'input_size': 5, 'hidden_size': 64, 'num_layers': 2}, model_save_path)
+            torch.save({'state_dict': model.state_dict(), 'input_size': 4, 'hidden_size': 64, 'num_layers': 2}, model_save_path)
             
     return model_save_path

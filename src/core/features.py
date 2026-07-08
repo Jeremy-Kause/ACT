@@ -84,12 +84,7 @@ SELECTED_FEATURES = [
     # --- STATISTICAL ---
     "zscore_20",        # Z-Score 20 periode — mean reversion signal
 
-    # --- DEEP LEARNING (META-FEATURE) ---
-    "dl_vision_score",  # PyTorch Spatial MTF Prediction (0.0 - 1.0)
-    "lstm_score",       # PyTorch Sequence Memory Prediction (0.0 - 1.0)
-
-    # "candle_body_ratio" → DROPPED: SHAP=0.0004 (irrelevant for 4H swing)
-    # "bullish_divergence" → DROPPED: SHAP=0.0000 (zero contribution)
+    # DEEP LEARNING (META-FEATURE) di-inject secara dinamis jika tidak --no-dl
 ]
 
 # Kolom yang TIDAK dipakai sebagai fitur (alasan di komentar)
@@ -126,7 +121,7 @@ BINARY_FEATURES = []
 # STEP 1 — LOAD & BUILD FEATURES
 # ============================================================================
 
-def build_feature_dataframe(coin: str) -> pd.DataFrame:
+def build_feature_dataframe(coin: str, use_dl: bool = True) -> pd.DataFrame:
     """
     Load labeled data → hitung semua indikator → gabung menjadi
     satu DataFrame dengan kolom fitur + label.
@@ -175,46 +170,50 @@ def build_feature_dataframe(coin: str) -> pd.DataFrame:
             df_ind[col] = df[col].values
 
     # 🟢 MTF TAHAP 2: Inject DL Vision Score
-    dl_score_path = Path("data/dl/vision/dl_scores.csv")
-    if dl_score_path.exists():
-        df_dl = pd.read_csv(dl_score_path, parse_dates=['open_time'])
-        df_dl_coin = df_dl[df_dl['coin'] == coin][['open_time', 'dl_vision_score']]
-        df_dl_coin['open_time'] = pd.to_datetime(df_dl_coin['open_time'], utc=True)
-        df_ind = pd.merge(df_ind, df_dl_coin, on='open_time', how='left')
-        df_ind['dl_vision_score'] = df_ind['dl_vision_score'].fillna(0.0)
-    else:
-        print(f"  ⚠ Peringatan: dl_scores.csv belum dibuat. Menambahkan nilai 0.0")
-        df_ind['dl_vision_score'] = 0.0
+    if use_dl:
+        dl_score_path = Path("data/dl/vision/dl_scores.csv")
+        if dl_score_path.exists():
+            df_dl = pd.read_csv(dl_score_path, parse_dates=['open_time'])
+            df_dl_coin = df_dl[df_dl['coin'] == coin][['open_time', 'dl_vision_score']]
+            df_dl_coin['open_time'] = pd.to_datetime(df_dl_coin['open_time'], utc=True)
+            df_ind = pd.merge(df_ind, df_dl_coin, on='open_time', how='left')
+            df_ind['dl_vision_score'] = df_ind['dl_vision_score'].fillna(0.0)
+        else:
+            print(f"  ⚠ Peringatan: dl_scores.csv belum dibuat. Menambahkan nilai 0.0")
+            df_ind['dl_vision_score'] = 0.0
 
-    # 🟢 MTF TAHAP 3: Inject LSTM Sequence Score
-    lstm_score_path = Path("data/dl/sequence/lstm_scores.csv")
-    if lstm_score_path.exists():
-        df_lstm = pd.read_csv(lstm_score_path, parse_dates=['open_time'])
-        df_lstm_coin = df_lstm[df_lstm['coin'] == coin][['open_time', 'lstm_score']]
-        df_lstm_coin['open_time'] = pd.to_datetime(df_lstm_coin['open_time'], utc=True)
-        df_ind = pd.merge(df_ind, df_lstm_coin, on='open_time', how='left')
-        df_ind['lstm_score'] = df_ind['lstm_score'].fillna(0.0)
-    else:
-        print(f"  ⚠ Peringatan: lstm_scores.csv belum dibuat. Menambahkan nilai 0.0")
-        df_ind['lstm_score'] = 0.0
+        # 🟢 MTF TAHAP 3: Inject LSTM Sequence Score (DINONAKTIFKAN SEMENTARA)
+        # lstm_score_path = Path("data/dl/sequence/lstm_scores.csv")
+        # if lstm_score_path.exists():
+        #     df_lstm = pd.read_csv(lstm_score_path, parse_dates=['open_time'])
+        #     df_lstm_coin = df_lstm[df_lstm['coin'] == coin][['open_time', 'lstm_score']]
+        #     df_lstm_coin['open_time'] = pd.to_datetime(df_lstm_coin['open_time'], utc=True)
+        #     df_ind = pd.merge(df_ind, df_lstm_coin, on='open_time', how='left')
+        #     df_ind['lstm_score'] = df_ind['lstm_score'].fillna(0.0)
+        # else:
+        #     print(f"  ⚠ Peringatan: lstm_scores.csv belum dibuat. Menambahkan nilai 0.0")
+        #     df_ind['lstm_score'] = 0.0
 
     return df_ind
-
 
 # ============================================================================
 # STEP 2 — SELEKSI & VALIDASI FITUR
 # ============================================================================
 
-def select_and_validate_features(df: pd.DataFrame, coin: str) -> pd.DataFrame:
+def select_and_validate_features(df: pd.DataFrame, coin: str, use_dl: bool = True) -> pd.DataFrame:
     """
     Pilih kolom fitur yang relevan, periksa ketersediaannya,
     dan tambahkan label.
 
     Returns DataFrame dengan kolom = SELECTED_FEATURES + ['label', 'open_time']
     """
+    selected_features = SELECTED_FEATURES.copy()
+    if use_dl:
+        selected_features.extend(["dl_vision_score"]) # LSTM score dinonaktifkan
+        
     # Cek fitur yang ada vs yang diinginkan
     available = set(df.columns.tolist())
-    selected  = set(SELECTED_FEATURES)
+    selected  = set(selected_features)
     missing   = selected - available
     extra     = selected - missing  # yang benar-benar ada
 
@@ -222,7 +221,7 @@ def select_and_validate_features(df: pd.DataFrame, coin: str) -> pd.DataFrame:
         print(f"  ⚠ [{coin}] Fitur tidak ditemukan (akan di-skip): {sorted(missing)}")
 
     # Kolom yang benar-benar dipakai
-    final_features = [f for f in SELECTED_FEATURES if f in available]
+    final_features = [f for f in selected_features if f in available]
 
     # Selalu sertakan open_time (untuk time-aware split) dan label
     keep_cols = ["open_time"] + final_features + ["label"]
@@ -462,9 +461,12 @@ def load_scaler(coin: str) -> RobustScaler:
         return pickle.load(f)
 
 
-def get_feature_names() -> list:
+def get_feature_names(use_dl: bool = True) -> list:
     """Kembalikan daftar nama fitur yang digunakan."""
-    return SELECTED_FEATURES.copy()
+    feats = SELECTED_FEATURES.copy()
+    if use_dl:
+        feats.extend(["dl_vision_score"]) # LSTM score dinonaktifkan
+    return feats
 
 
 # ============================================================================
@@ -475,6 +477,7 @@ def run_feature_engineering(
     coins:     list  = None,
     preview:   bool  = False,
     apply_scale: bool = True,
+    use_dl: bool = True,
 ):
     """
     Jalankan full feature engineering pipeline.
@@ -507,14 +510,14 @@ def run_feature_engineering(
 
         # --- Step 1: Build ---
         try:
-            df_full = build_feature_dataframe(coin)
+            df_full = build_feature_dataframe(coin, use_dl=use_dl)
             print(f"  📊 Built: {len(df_full):,} rows, {len(df_full.columns)} columns")
         except FileNotFoundError as e:
             print(f"  ✗ {e}")
             continue
 
         # --- Step 2: Select & Validate ---
-        df_sel, final_features = select_and_validate_features(df_full, coin)
+        df_sel, final_features = select_and_validate_features(df_full, coin, use_dl=use_dl)
 
         # --- Step 3: Clean ---
         df_clean = clean_data(df_sel, coin)
@@ -601,6 +604,10 @@ if __name__ == "__main__":
         "--no-scale", action="store_true",
         help="Nonaktifkan scaling (untuk pure tree-based model)."
     )
+    parser.add_argument(
+        "--no-dl", action="store_true",
+        help="Nonaktifkan injeksi skor DL (Vision & LSTM) untuk mode Pure ML."
+    )
     args = parser.parse_args()
 
     target_coins = [args.coin.upper()] if args.coin else None
@@ -609,4 +616,5 @@ if __name__ == "__main__":
         coins=target_coins,
         preview=args.preview,
         apply_scale=not args.no_scale,
+        use_dl=not args.no_dl,
     )

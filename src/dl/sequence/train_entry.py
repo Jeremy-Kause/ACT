@@ -12,7 +12,7 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
 
 from src.core.labeling import load_labeled_data
 from src.dl.sequence.train import train_dl_model
-from src.dl.sequence.backtest import predict_dl
+# from src.dl.sequence.backtest import predict_dl
 
 def run_dl_pipeline(coin: str, test_coin: str = None, epochs: int = 10, batch_size: int = 256):
     print(f"\n{'='*60}")
@@ -56,7 +56,7 @@ def run_dl_pipeline(coin: str, test_coin: str = None, epochs: int = 10, batch_si
     
     # 2. Train model
     print(f"\n  🏋️ Training LSTM Model ({epochs} epochs)...")
-    model_path = Path("models") / f"{coin}_lstm_model.pth"
+    model_path = Path("models/dl/sequence") / f"{coin}_lstm_model.pth"
     model_path.parent.mkdir(exist_ok=True, parents=True)
     
     saved_path = train_dl_model(
@@ -68,60 +68,7 @@ def run_dl_pipeline(coin: str, test_coin: str = None, epochs: int = 10, batch_si
     )
     print(f"  💾 Model saved to: {saved_path}")
     
-    # 3. Evaluate on test set
-    print(f"\n  🔍 Running Inference on Test Set ({len(test_df)} rows)...")
-    probs = predict_dl(test_df, saved_path, window_size=60)
-    
-    preds_mask = np.zeros(len(probs), dtype=bool)
-    preds_mask[59:] = True
-    
-    y_true = test_df['target'].values[preds_mask]
-    y_prob = probs[preds_mask]
-    entry_prices = test_df['close'].values[preds_mask]
-    exit_prices = test_df['actual_exit_price'].values[preds_mask]
-    
-    print(f"\n  📈 THRESHOLD ANALYSIS FOR MAXIMUM PROFIT")
-    print(f"  {'Thresh':<8} {'Trades':<8} {'Win Rate':<10} {'F1':<8} {'Net Profit':<12}")
-    print(f"  {'─'*55}")
-    
-    best_profit = -float('inf')
-    best_thresh = 0.5
-    
-    thresholds = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95]
-    for t in thresholds:
-        y_pred = (y_prob >= t).astype(int)
-        
-        trade_count = 0
-        win_count = 0
-        fixed_bet = 100.0
-        total_profit = 0.0
-        
-        for i in range(len(y_pred)):
-            if y_pred[i] == 1:
-                trade_count += 1
-                entry = entry_prices[i]
-                exit_p = exit_prices[i]
-                ret_net = (exit_p / entry) - 1.0 - 0.002
-                pnl = fixed_bet * ret_net
-                total_profit += pnl
-                if pnl > 0: win_count += 1
-                
-        f1 = f1_score(y_true, y_pred, zero_division=0)
-        win_rate = (win_count / trade_count * 100) if trade_count > 0 else 0
-        
-        print(f"  {t:<8.2f} {trade_count:<8} {win_rate:>5.1f}%     {f1:<8.4f} ${total_profit:<10.2f}")
-        
-        if total_profit > best_profit and trade_count > 5:
-            best_profit = total_profit
-            best_thresh = t
-            
-    print(f"  {'─'*55}")
-    print(f"  🏆 BEST THRESHOLD: {best_thresh} -> Profit: ${best_profit:.2f}")
-    
-    if best_profit > 0:
-        print(f"  ✅ ABSOLUTE PROFIT ACHIEVED WITH THRESHOLD {best_thresh}!")
-    else:
-        print(f"  ❌ FAILED TO ACHIEVE PROFIT AT ANY THRESHOLD.")
+    # Inference has been removed. Use feature_extractor.py and hybrid_backtest.py instead.
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
