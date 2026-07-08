@@ -1,4 +1,4 @@
-# 🤖 ACT (Algorithmic Crypto Trading)
+# ACT (Algorithmic Crypto Trading)
 
 ![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)
 ![Python](https://img.shields.io/badge/python-3.10%2B-green.svg)
@@ -11,24 +11,24 @@ Tujuan utama dari sistem ini adalah menciptakan **"Universal Model"** yang tidak
 
 ---
 
-## 🏗️ Struktur Proyek & Dokumentasi
+## Struktur Proyek & Dokumentasi
 
 Sistem ini dibagi menjadi empat pilar arsitektur utama. Setiap modul memiliki tanggung jawab terpisah dan terdokumentasi dengan sangat rapi. 
 
 Silakan klik tautan di bawah untuk membaca dokumentasi teknis mendalam dari masing-masing modul:
 
-1. **[⚙️ CORE_ARCHITECTURE.md](docs/CORE_ARCHITECTURE.md)**
+1. **[CORE_ARCHITECTURE.md](docs/CORE_ARCHITECTURE.md)**
    Bagian paling dasar yang menangani penarikan harga asli dari _Exchange_, pemrosesan fitur (indikator teknikal), kalkulasi *Smart Money Concepts* (SMC), dan pelabelan data untuk pelatihan AI.
-2. **[👁️ DL_VISION_ARCHITECTURE.md](docs/DL_VISION_ARCHITECTURE.md)**
+2. **[DL_VISION_ARCHITECTURE.md](docs/DL_VISION_ARCHITECTURE.md)**
    Infrastruktur *Deep Learning* yang bertugas mengubah data angka menjadi gambar **MTF (Multi-Timeframe)** lalu mengekstrak "Pemahaman Visual" dari gambar tersebut menggunakan model canggih *ResNet18*.
-3. **[🧠 ML_HYBRID_PIPELINE.md](docs/ML_HYBRID_PIPELINE.md)**
+3. **[ML_HYBRID_PIPELINE.md](docs/ML_HYBRID_PIPELINE.md)**
    Otak utama sistem. Bagian ini menjelaskan bagaimana *XGBoost Classifier* dilatih menggunakan kombinasi fitur teknikal dan fitur visual untuk menghasilkan satu *Universal Model* pembuat keputusan.
-4. **[🚀 EXECUTION_AND_EVALUATION.md](docs/EXECUTION_AND_EVALUATION.md)**
+4. **[EXECUTION_AND_EVALUATION.md](docs/EXECUTION_AND_EVALUATION.md)**
    Sistem pelaksana *Realtime* (Simulator) dan kerangka evaluasi *Compound Dollar* yang menunjukkan bagaimana robot ini mengeksekusi strategi dengan aturan tetap *Stop Loss (SL)* dan *Take Profit (TP)*.
 
 ---
 
-## 📊 Hasil Pengujian (*Backtesting*) & Performa Model
+## Hasil Pengujian (*Backtesting*) & Performa Model
 
 Model **SMC-Enhanced Universal Model (COMBINED)** telah diuji pada *Unseen Data* (Data Masa Depan: Maret - Juli 2026) di 7 mata uang kripto terbesar.
 
@@ -38,10 +38,10 @@ Berikut adalah parameter manajemen risiko kaku yang diterapkan:
 *   **Take Profit (TP):** +3.0%
 *   **Strategi Modal:** Compounding
 
-### 🏆 Komparasi Keuntungan (Gross Profit)
+### Komparasi Keuntungan (Gross Profit)
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#00ff88', 'edgeLabelBackground':'#1e1e1e', 'tertiaryColor': '#1e1e1e'}}}%%
+%%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#6f42c1', 'primaryTextColor': '#ffffff', 'edgeLabelBackground':'#ffffff', 'tertiaryColor': '#ffffff'}}}%%
 gantt
     title Performa Gross Profit Universal Model (Maret - Juli 2026)
     dateFormat  X
@@ -57,7 +57,7 @@ gantt
     ADA (+9%) :active, ada, 0, 9
 ```
 
-### 📉 Metrik Performa Keseluruhan
+### Metrik Performa Keseluruhan
 
 | Metrik | Hasil Keseluruhan | Keterangan |
 | :--- | :--- | :--- |
@@ -67,11 +67,11 @@ gantt
 | **Koin Terbaik** | SOL & DOGE | Model sangat menyukai aset dengan volatilitas tren terarah. |
 | **Koin Terburuk** | ADA | Koin berjalan lambat dan menimbulkan banyak *false signals*. |
 
-> **💡 Kesimpulan:** Berkat rasio *Risk:Reward* yang asimetris (SL kecil, TP lebih besar) dipadukan dengan tingkat kemenangan (Win Rate) di atas ~45%, robot secara konsisten mematikan perdagangan yang buruk lebih awal dan menunggangi gelombang perdagangan yang benar.
+> **Kesimpulan:** Berkat rasio *Risk:Reward* yang asimetris (SL kecil, TP lebih besar) dipadukan dengan tingkat kemenangan (Win Rate) di atas ~45%, robot secara konsisten mematikan perdagangan yang buruk lebih awal dan menunggangi gelombang perdagangan yang benar.
 
 ---
 
-## 🛠️ Alur Kerja Sistem (*Pipeline Workflow*)
+## Alur Kerja Sistem (*Pipeline Workflow*)
 
 ```mermaid
 graph TD
@@ -88,13 +88,13 @@ graph TD
     
     H -- Sinyal Probabilitas > 0.55 --> I[Eksekusi BUY];
     I --> J{Tunggu Kenaikan 3% atau Turun 2%};
-    J -- Kenaikan 3% --> K[Take Profit 💰];
-    J -- Turun 2% --> L[Stop Loss ⛔];
+    J -- Kenaikan 3% --> K[Take Profit ];
+    J -- Turun 2% --> L[Stop Loss ];
 ```
 
 ---
 
-## 💻 Setup & Instalasi Awal
+## Setup & Instalasi Awal
 
 Ikuti panduan berikut untuk menjalankan kecerdasan buatan ini di mesin komputermu sendiri!
 
@@ -138,5 +138,5 @@ Perintah di atas akan secara otomatis memanggil model XGBoost (`.pkl`) dan siste
 ---
 
 <p align="center">
-  Dibuat dengan 🔥 untuk mencetak profit di pasar tak berujung.
+  Dibuat dengan untuk mencetak profit di pasar tak berujung.
 </p>
